@@ -1077,7 +1077,7 @@ export default function App() {
               ) : (
                 <div>
                   {/* Social Login: Google Sign In */}
-                  <div className="space-y-2.5 mb-4">
+                  <div className="mb-4">
                     <button
                       type="button"
                       onClick={handleGoogleSignIn}
@@ -1090,15 +1090,6 @@ export default function App() {
                         <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
                       </svg>
                       <span>Continue with Google (Social Login)</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={handleOwnerQuickLogin}
-                      className="w-full bg-gradient-to-r from-amber-500/20 via-amber-400/25 to-yellow-500/20 hover:from-amber-500/30 hover:to-yellow-500/30 text-amber-200 border border-amber-500/40 font-semibold py-2.5 px-4 rounded-xl transition-all text-xs flex items-center justify-center gap-2"
-                    >
-                      <Award size={15} className="text-amber-400" />
-                      <span>1-Click Owner Access (dr.aamir01@gmail.com)</span>
                     </button>
                   </div>
 
@@ -1134,7 +1125,7 @@ export default function App() {
                     </div>
 
                     <div className="flex items-center justify-between text-xs pt-1">
-                      <span className="text-slate-400 text-[11px]">Owner: dr.aamir01@gmail.com</span>
+                      <span className="text-slate-400 text-[11px]">Authorized Staff Portal</span>
                       <button
                         type="button"
                         onClick={() => {
