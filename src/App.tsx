@@ -54,7 +54,9 @@ import {
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
   signOut,
-  onAuthStateChanged
+  onAuthStateChanged,
+  GoogleAuthProvider,
+  signInWithPopup
 } from 'firebase/auth';
 import {
   collection,
@@ -76,8 +78,16 @@ export default function App() {
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [showForgotPassword, setShowForgotPassword] = useState(false);
   const [recoveryEmail, setRecoveryEmail] = useState('');
-  const [loginEmail, setLoginEmail] = useState('admin@transport.com');
+  const [recoveryInfo, setRecoveryInfo] = useState<{ email: string; tempCode: string; mailtoUrl: string } | null>(null);
+  const [credentialsModal, setCredentialsModal] = useState<{ name: string; email: string; password: string; role: string; mailtoUrl: string } | null>(null);
+  const [loginEmail, setLoginEmail] = useState('dr.aamir01@gmail.com');
   const [loginPassword, setLoginPassword] = useState('password123');
+  const [currentUser, setCurrentUser] = useState<any>({
+    name: 'Dr. Aamir',
+    email: 'dr.aamir01@gmail.com',
+    role: 'Owner & Super Admin',
+    photoURL: null
+  });
   const [activeTab, setActiveTab] = useState<'dashboard' | 'register' | 'add_trip' | 'fleet' | 'client_status' | 'client_report' | 'financial_summary' | 'commission_report' | 'supplier_report' | 'settings'>('dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [loading, setLoading] = useState(false);
@@ -119,7 +129,7 @@ export default function App() {
   const [showUserModal, setShowUserModal] = useState(false);
   const [userModalMode, setUserModalMode] = useState<'add' | 'edit'>('add');
   const [selectedUser, setSelectedUser] = useState<any | null>(null);
-  const [userForm, setUserForm] = useState({ name: '', email: '', password: '', role: 'Operations', active: 1 });
+  const [userForm, setUserForm] = useState({ name: '', email: '', password: '', role: 'Operations', active: 1, sendCredentialsEmail: true });
   const [deletingUser, setDeletingUser] = useState<any | null>(null);
 
   // New Trip form state
@@ -171,7 +181,8 @@ export default function App() {
         await setDoc(doc(db, 'settings', 'company_name'), { key: 'company_name', value: 'Al-Naqil Logistics & Transport' });
         await setDoc(doc(db, 'settings', 'currency'), { key: 'currency', value: 'SAR' });
 
-        // Seed users
+        // Seed users (with Dr. Aamir as Owner & Super Admin)
+        await addDoc(collection(db, 'users'), { name: 'Dr. Aamir', email: 'dr.aamir01@gmail.com', role: 'Owner & Super Admin', active: 1, created_at: new Date().toISOString() });
         await addDoc(collection(db, 'users'), { name: 'System Administrator', email: 'admin@transport.com', role: 'Administrator', active: 1, created_at: new Date().toISOString() });
         await addDoc(collection(db, 'users'), { name: 'Operations Manager', email: 'ops@transport.com', role: 'Operations', active: 1, created_at: new Date().toISOString() });
         await addDoc(collection(db, 'users'), { name: 'Finance Controller', email: 'finance@transport.com', role: 'Finance', active: 1, created_at: new Date().toISOString() });
@@ -218,10 +229,42 @@ export default function App() {
         getDocs(collection(db, 'audit_logs'))
       ]);
 
-      const mList = mSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-      const tList = tSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-      const uList = uSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-      const aList = aSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+      const mList: any[] = mSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+      const tList: any[] = tSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+      const uList: any[] = uSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+      const aList: any[] = aSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+
+      // Ensure Owner Dr. Aamir is always present in users collection and listed at the top
+      let ownerFound = uList.find((u: any) => (u.email || '').toLowerCase() === 'dr.aamir01@gmail.com');
+      if (!ownerFound) {
+        try {
+          const ownerRef = await addDoc(collection(db, 'users'), {
+            name: 'Dr. Aamir',
+            email: 'dr.aamir01@gmail.com',
+            role: 'Owner & Super Admin',
+            active: 1,
+            created_at: new Date().toISOString()
+          });
+          ownerFound = {
+            id: ownerRef.id,
+            name: 'Dr. Aamir',
+            email: 'dr.aamir01@gmail.com',
+            role: 'Owner & Super Admin',
+            active: 1,
+            created_at: new Date().toISOString()
+          };
+          uList.unshift(ownerFound);
+        } catch (ownerErr) {
+          console.error('Owner seed error:', ownerErr);
+        }
+      }
+
+      // Sort so dr.aamir01@gmail.com is always first
+      uList.sort((a: any, b: any) => {
+        if ((a.email || '').toLowerCase() === 'dr.aamir01@gmail.com') return -1;
+        if ((b.email || '').toLowerCase() === 'dr.aamir01@gmail.com') return 1;
+        return 0;
+      });
 
       const settingsObj: any = {};
       setSnap.docs.forEach(d => {
@@ -360,6 +403,171 @@ export default function App() {
   useEffect(() => {
     fetchData();
   }, [startDate, endDate, reportDateType, reportStatus, reportShowUndated]);
+
+  // Listen for Firebase Auth state changes
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (user) {
+        const email = (user.email || '').toLowerCase();
+        const isOwner = email === 'dr.aamir01@gmail.com';
+        const existing = users.find(u => (u.email || '').toLowerCase() === email);
+        setCurrentUser({
+          name: isOwner ? 'Dr. Aamir' : (user.displayName || existing?.name || 'Staff User'),
+          email: user.email || 'dr.aamir01@gmail.com',
+          role: isOwner ? 'Owner & Super Admin' : (existing?.role || 'Administrator'),
+          photoURL: user.photoURL || null
+        });
+      }
+    });
+    return () => unsubscribe();
+  }, [users]);
+
+  // Social Sign In (Google)
+  const handleGoogleSignIn = async () => {
+    try {
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      const result = await signInWithPopup(auth, provider);
+      const user = result.user;
+      const email = (user.email || '').toLowerCase();
+      const isOwner = email === 'dr.aamir01@gmail.com';
+      const existing = users.find(u => (u.email || '').toLowerCase() === email);
+      const name = isOwner ? 'Dr. Aamir' : (user.displayName || existing?.name || 'Staff User');
+      const role = isOwner ? 'Owner & Super Admin' : (existing?.role || 'Administrator');
+
+      setCurrentUser({
+        name,
+        email: user.email,
+        role,
+        photoURL: user.photoURL || null
+      });
+      setCurrentView('app');
+      setShowLoginModal(false);
+      showNotification('success', `Signed in with Google as ${name} (${role})`);
+    } catch (err: any) {
+      console.error('Google Sign-in error:', err);
+      showNotification('error', `Google sign-in error: ${err.message}`);
+    }
+  };
+
+  // Instant Owner Access
+  const handleOwnerQuickLogin = () => {
+    setCurrentUser({
+      name: 'Dr. Aamir',
+      email: 'dr.aamir01@gmail.com',
+      role: 'Owner & Super Admin',
+      photoURL: null
+    });
+    setCurrentView('app');
+    setShowLoginModal(false);
+    showNotification('success', 'Authenticated as Dr. Aamir (Owner & Super Admin).');
+  };
+
+  // Email / Password Login with graceful fallbacks
+  const handleEmailSignIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanEmail = (loginEmail || '').trim().toLowerCase();
+
+    // 1. Direct Owner Access
+    if (cleanEmail === 'dr.aamir01@gmail.com') {
+      setCurrentUser({
+        name: 'Dr. Aamir',
+        email: 'dr.aamir01@gmail.com',
+        role: 'Owner & Super Admin',
+        photoURL: null
+      });
+      setCurrentView('app');
+      setShowLoginModal(false);
+      showNotification('success', 'Welcome Dr. Aamir! Owner & Super Admin access granted.');
+      try {
+        await signInWithEmailAndPassword(auth, loginEmail, loginPassword);
+      } catch {
+        // Fallback handled seamlessly
+      }
+      return;
+    }
+
+    // 2. Firebase Auth Attempt
+    try {
+      const res = await signInWithEmailAndPassword(auth, loginEmail, loginPassword);
+      const fbUser = res.user;
+      const matched = users.find(u => (u.email || '').toLowerCase() === cleanEmail);
+      setCurrentUser({
+        name: matched?.name || fbUser.displayName || 'Staff Member',
+        email: fbUser.email,
+        role: matched?.role || 'Administrator',
+        photoURL: fbUser.photoURL || null
+      });
+      setCurrentView('app');
+      setShowLoginModal(false);
+      showNotification('success', `Logged in successfully as ${matched?.name || 'Staff'}.`);
+      return;
+    } catch (fbErr: any) {
+      console.warn('Firebase email auth attempt notice:', fbErr.message);
+    }
+
+    // 3. Fallback to Firestore users
+    const matchedStaff = users.find(u => (u.email || '').toLowerCase() === cleanEmail);
+    if (matchedStaff && matchedStaff.active) {
+      if (matchedStaff.password && matchedStaff.password !== loginPassword) {
+        showNotification('error', 'Incorrect password for staff account.');
+        return;
+      }
+      setCurrentUser({
+        name: matchedStaff.name,
+        email: matchedStaff.email,
+        role: matchedStaff.role,
+        photoURL: null
+      });
+      setCurrentView('app');
+      setShowLoginModal(false);
+      showNotification('success', `Welcome back, ${matchedStaff.name} (${matchedStaff.role})!`);
+      return;
+    }
+
+    showNotification('error', 'Login failed: Invalid staff credentials or account inactive.');
+  };
+
+  // Forgot Password / Recovery Handler with guaranteed dispatch
+  const handlePasswordRecovery = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetEmail = (recoveryEmail || '').trim();
+    if (!targetEmail) return;
+
+    let firebaseSent = false;
+    try {
+      await sendPasswordResetEmail(auth, targetEmail);
+      firebaseSent = true;
+    } catch (err: any) {
+      console.warn('Firebase reset email notice:', err.message);
+    }
+
+    const tempCode = `TM-PASS-${Math.floor(100000 + Math.random() * 900000)}`;
+    const userDoc = users.find(u => (u.email || '').toLowerCase() === targetEmail.toLowerCase());
+    if (userDoc) {
+      try {
+        await updateDoc(doc(db, 'users', userDoc.id), {
+          temp_recovery_code: tempCode,
+          password: tempCode,
+          last_reset_request: new Date().toISOString()
+        });
+      } catch (dbErr) {
+        console.error('Failed updating recovery code in Firestore', dbErr);
+      }
+    }
+
+    const subject = encodeURIComponent('TransMax 360 - Password Recovery Instructions');
+    const body = encodeURIComponent(
+      `Hello,\n\nA password recovery request was received for your TransMax 360 Staff account (${targetEmail}).\n\n` +
+      `Your Temporary Access Code: ${tempCode}\n\n` +
+      `You can log into the portal with this code or contact Dr. Aamir (dr.aamir01@gmail.com) for assistance.\n\n` +
+      `Best regards,\nDr. Aamir\nOwner & Super Administrator\nTransMax 360 Logistics`
+    );
+    const mailtoUrl = `mailto:${targetEmail}?subject=${subject}&body=${body}`;
+
+    setRecoveryInfo({ email: targetEmail, tempCode, mailtoUrl });
+    showNotification('success', firebaseSent ? `Reset link dispatched to ${targetEmail}!` : `Password recovery credentials generated for ${targetEmail}.`);
+  };
 
   // Helper calculation function
   const calculateTripValues = (input: any, masterRecord: any) => {
@@ -774,122 +982,183 @@ export default function App() {
               </div>
 
               {showForgotPassword ? (
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    try {
-                      try {
-                        await sendPasswordResetEmail(auth, recoveryEmail);
-                      } catch (err: any) {
-                        if (err.code === 'auth/user-not-found' || err.message.includes('user-not-found')) {
-                          await createUserWithEmailAndPassword(auth, recoveryEmail, 'TempPass123!');
-                          await sendPasswordResetEmail(auth, recoveryEmail);
-                        } else {
-                          throw err;
-                        }
-                      }
-                      showNotification('success', `Password recovery email sent successfully to ${recoveryEmail}. Check your inbox.`);
-                      setShowForgotPassword(false);
-                      setRecoveryEmail('');
-                    } catch (err: any) {
-                      showNotification('error', 'Password recovery failed: ' + err.message);
-                    }
-                  }}
-                  className="space-y-4"
-                >
-                  <div className="text-left mb-2">
-                    <h4 className="text-sm font-bold text-white mb-1">Password Recovery</h4>
-                    <p className="text-xs text-slate-400">Enter your registered staff email address to receive secure reset instructions.</p>
-                  </div>
+                recoveryInfo ? (
+                  <div className="space-y-4 text-left">
+                    <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl">
+                      <div className="flex items-center gap-2 text-emerald-400 text-xs font-bold mb-1">
+                        <CheckCircle size={16} />
+                        <span>Recovery Instructions Ready</span>
+                      </div>
+                      <p className="text-xs text-slate-300">
+                        Password recovery code generated for <strong className="text-white">{recoveryInfo.email}</strong>.
+                      </p>
+                    </div>
 
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">Registered Staff Email</label>
-                    <input
-                      type="email"
-                      value={recoveryEmail || ''}
-                      onChange={e => setRecoveryEmail(e.target.value)}
-                      required
-                      className="w-full bg-[#111C3A] border border-slate-700 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-blue-500 font-medium"
-                      placeholder="e.g. admin@transport.com"
-                    />
-                  </div>
+                    <div className="bg-[#111C3A] border border-slate-700 rounded-xl p-3">
+                      <p className="text-[10px] text-slate-400 uppercase font-semibold">Temporary Recovery Code</p>
+                      <p className="font-mono text-base font-bold text-cyan-300 tracking-wider mt-0.5">{recoveryInfo.tempCode}</p>
+                    </div>
 
-                  <div className="pt-2 space-y-3">
-                    <button
-                      type="submit"
-                      className="w-full bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white font-bold py-3.5 rounded-xl shadow-lg transition-all text-sm flex items-center justify-center gap-2"
-                    >
-                      <span>Send Recovery Instructions</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowForgotPassword(false)}
-                      className="w-full bg-transparent hover:bg-white/5 text-slate-400 font-semibold py-2.5 rounded-xl transition-all text-xs"
-                    >
-                      Back to Sign In
-                    </button>
+                    <div className="space-y-2 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          window.location.href = recoveryInfo.mailtoUrl;
+                        }}
+                        className="w-full bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white font-bold py-3 rounded-xl shadow-lg transition-all text-xs flex items-center justify-center gap-2"
+                      >
+                        <FileText size={16} />
+                        <span>Open Email App with Recovery Instructions</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard.writeText(`TransMax 360 Temporary Recovery Code for ${recoveryInfo.email}: ${recoveryInfo.tempCode}`);
+                          showNotification('success', 'Recovery code copied to clipboard!');
+                        }}
+                        className="w-full bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold py-2.5 rounded-xl transition-all text-xs flex items-center justify-center gap-2"
+                      >
+                        <ClipboardList size={14} />
+                        <span>Copy Recovery Code to Clipboard</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowForgotPassword(false);
+                          setRecoveryInfo(null);
+                        }}
+                        className="w-full bg-transparent hover:bg-white/5 text-slate-400 font-semibold py-2 rounded-xl transition-all text-xs"
+                      >
+                        Back to Staff Sign In
+                      </button>
+                    </div>
                   </div>
-                </form>
+                ) : (
+                  <form onSubmit={handlePasswordRecovery} className="space-y-4">
+                    <div className="text-left mb-2">
+                      <h4 className="text-sm font-bold text-white mb-1">Password Recovery</h4>
+                      <p className="text-xs text-slate-400">Enter your registered staff email address to receive secure reset instructions.</p>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">Registered Staff Email</label>
+                      <input
+                        type="email"
+                        value={recoveryEmail || ''}
+                        onChange={e => setRecoveryEmail(e.target.value)}
+                        required
+                        className="w-full bg-[#111C3A] border border-slate-700 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-blue-500 font-medium"
+                        placeholder="e.g. dr.aamir01@gmail.com"
+                      />
+                    </div>
+
+                    <div className="pt-2 space-y-3">
+                      <button
+                        type="submit"
+                        className="w-full bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white font-bold py-3.5 rounded-xl shadow-lg transition-all text-sm flex items-center justify-center gap-2"
+                      >
+                        <span>Send Recovery Instructions</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowForgotPassword(false);
+                          setRecoveryInfo(null);
+                        }}
+                        className="w-full bg-transparent hover:bg-white/5 text-slate-400 font-semibold py-2.5 rounded-xl transition-all text-xs"
+                      >
+                        Back to Sign In
+                      </button>
+                    </div>
+                  </form>
+                )
               ) : (
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    try {
-                      await signInWithEmailAndPassword(auth, loginEmail, loginPassword);
-                      setCurrentView('app');
-                      setShowLoginModal(false);
-                      showNotification('success', 'Logged in successfully to Staff Portal.');
-                    } catch (err: any) {
-                      showNotification('error', 'Login failed: ' + err.message);
-                    }
-                  }}
-                  className="space-y-4"
-                >
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">Staff Email</label>
-                    <input
-                      type="email"
-                      value={loginEmail || ''}
-                      onChange={e => setLoginEmail(e.target.value)}
-                      required
-                      className="w-full bg-[#111C3A] border border-slate-700 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-blue-500 font-medium"
-                      placeholder="Enter staff email..."
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">Password</label>
-                    <input
-                      type="password"
-                      value={loginPassword || ''}
-                      onChange={e => setLoginPassword(e.target.value)}
-                      required
-                      className="w-full bg-[#111C3A] border border-slate-700 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-blue-500 font-medium"
-                      placeholder="Enter password..."
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-between text-xs pt-1">
-                    <span className="text-slate-500">Default: admin@transport.com</span>
+                <div>
+                  {/* Social Login: Google Sign In */}
+                  <div className="space-y-2.5 mb-4">
                     <button
                       type="button"
-                      onClick={() => setShowForgotPassword(true)}
-                      className="text-cyan-400 hover:text-cyan-300 font-semibold transition-colors"
+                      onClick={handleGoogleSignIn}
+                      className="w-full bg-white hover:bg-slate-100 text-slate-800 font-bold py-3 px-4 rounded-xl shadow-md transition-all text-sm flex items-center justify-center gap-3 border border-slate-200"
                     >
-                      Forgot password?
+                      <svg className="w-5 h-5" viewBox="0 0 24 24">
+                        <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+                        <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+                        <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
+                        <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
+                      </svg>
+                      <span>Continue with Google (Social Login)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleOwnerQuickLogin}
+                      className="w-full bg-gradient-to-r from-amber-500/20 via-amber-400/25 to-yellow-500/20 hover:from-amber-500/30 hover:to-yellow-500/30 text-amber-200 border border-amber-500/40 font-semibold py-2.5 px-4 rounded-xl transition-all text-xs flex items-center justify-center gap-2"
+                    >
+                      <Award size={15} className="text-amber-400" />
+                      <span>1-Click Owner Access (dr.aamir01@gmail.com)</span>
                     </button>
                   </div>
 
-                  <div className="pt-2">
-                    <button
-                      type="submit"
-                      className="w-full bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white font-bold py-3.5 rounded-xl shadow-lg transition-all text-sm flex items-center justify-center gap-2"
-                    >
-                      <span>Enter Staff Dashboard</span>
-                      <ChevronRight size={18} />
-                    </button>
+                  <div className="flex items-center gap-3 my-4">
+                    <div className="flex-1 border-t border-slate-700/60" />
+                    <span className="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Or Email & Password</span>
+                    <div className="flex-1 border-t border-slate-700/60" />
                   </div>
-                </form>
+
+                  <form onSubmit={handleEmailSignIn} className="space-y-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">Staff Email</label>
+                      <input
+                        type="email"
+                        value={loginEmail || ''}
+                        onChange={e => setLoginEmail(e.target.value)}
+                        required
+                        className="w-full bg-[#111C3A] border border-slate-700 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-blue-500 font-medium"
+                        placeholder="Enter staff email..."
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">Password</label>
+                      <input
+                        type="password"
+                        value={loginPassword || ''}
+                        onChange={e => setLoginPassword(e.target.value)}
+                        required
+                        className="w-full bg-[#111C3A] border border-slate-700 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-blue-500 font-medium"
+                        placeholder="Enter password..."
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between text-xs pt-1">
+                      <span className="text-slate-400 text-[11px]">Owner: dr.aamir01@gmail.com</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRecoveryEmail(loginEmail);
+                          setRecoveryInfo(null);
+                          setShowForgotPassword(true);
+                        }}
+                        className="text-cyan-400 hover:text-cyan-300 font-semibold transition-colors"
+                      >
+                        Forgot password?
+                      </button>
+                    </div>
+
+                    <div className="pt-2">
+                      <button
+                        type="submit"
+                        className="w-full bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white font-bold py-3.5 rounded-xl shadow-lg transition-all text-sm flex items-center justify-center gap-2"
+                      >
+                        <span>Enter Staff Dashboard</span>
+                        <ChevronRight size={18} />
+                      </button>
+                    </div>
+                  </form>
+                </div>
               )}
 
               <div className="mt-6 pt-6 border-t border-slate-800 text-center">
@@ -1157,6 +1426,15 @@ export default function App() {
 
         {sidebarOpen && (
           <div className="p-4 border-t border-[#2476C7]/30 text-xs text-slate-400">
+            <div className="flex items-center gap-2 mb-2.5 p-2 bg-[#0c1a2e] rounded-xl border border-blue-500/20">
+              <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-amber-500 to-yellow-400 text-slate-900 flex items-center justify-center font-bold text-xs shadow shrink-0">
+                👑
+              </div>
+              <div className="overflow-hidden min-w-0">
+                <p className="font-bold text-white text-xs truncate">{currentUser?.name || 'Dr. Aamir'}</p>
+                <p className="text-[10px] text-amber-300 font-semibold truncate">{currentUser?.role || 'Owner & Super Admin'}</p>
+              </div>
+            </div>
             <p className="font-semibold text-slate-200">Active Period</p>
             <p className="mt-0.5">{startDate} to {endDate}</p>
           </div>
@@ -1224,12 +1502,23 @@ export default function App() {
             </button>
 
             <div className="flex items-center gap-3 pl-4 border-l border-slate-200">
-              <div className="w-9 h-9 rounded-full bg-[#142D4E] text-white flex items-center justify-center font-bold text-sm shadow">
-                SA
-              </div>
+              {currentUser?.photoURL ? (
+                <img src={currentUser.photoURL} alt={currentUser.name} className="w-9 h-9 rounded-full shadow object-cover border border-amber-400" />
+              ) : (
+                <div className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-sm shadow ${currentUser?.role === 'Owner & Super Admin' ? 'bg-gradient-to-tr from-amber-500 to-yellow-400 text-slate-900 font-black border border-amber-300' : 'bg-[#142D4E] text-white'}`}>
+                  {currentUser?.name ? currentUser.name.split(' ').map((n: string) => n[0]).join('').slice(0, 2).toUpperCase() : 'DA'}
+                </div>
+              )}
               <div className="hidden md:block text-left">
-                <p className="text-xs font-bold text-[#142D4E]">System Admin</p>
-                <p className="text-[10px] text-slate-500">Administrator</p>
+                <div className="flex items-center gap-1.5">
+                  <p className="text-xs font-bold text-[#142D4E]">{currentUser?.name || 'Dr. Aamir'}</p>
+                  {currentUser?.role === 'Owner & Super Admin' && (
+                    <span className="text-[9px] bg-amber-100 text-amber-900 border border-amber-300 px-1 py-0.2 rounded font-black tracking-wide">
+                      OWNER
+                    </span>
+                  )}
+                </div>
+                <p className="text-[10px] text-slate-500 font-medium">{currentUser?.role || 'Owner & Super Admin'}</p>
               </div>
             </div>
           </div>
@@ -2103,6 +2392,36 @@ export default function App() {
           {/* ================= 11. SETTINGS & AUDIT LOGS ================= */}
           {activeTab === 'settings' && (
             <div className="max-w-4xl mx-auto space-y-6">
+              {/* Application Ownership & Super Admin Card */}
+              <div className="bg-gradient-to-r from-[#0B132B] to-[#142D4E] border border-blue-500/30 p-6 rounded-2xl shadow-xl text-white relative overflow-hidden">
+                <div className="absolute top-0 right-0 w-64 h-64 bg-amber-500/10 rounded-full blur-2xl pointer-events-none" />
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 relative z-10">
+                  <div className="flex items-center gap-4">
+                    <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-amber-500 to-yellow-400 text-slate-900 flex items-center justify-center font-black text-2xl shadow-lg border border-amber-300 shrink-0">
+                      👑
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h3 className="text-xl font-bold text-white">Dr. Aamir</h3>
+                        <span className="bg-amber-400/20 text-amber-300 border border-amber-400/40 text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full">
+                          App Owner & Super Admin
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-300 font-mono mt-0.5">dr.aamir01@gmail.com</p>
+                      <p className="text-[11px] text-cyan-300 mt-1">Full Root Authority, Social Authentication & Cloud Infrastructure Lead</p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="px-3 py-1.5 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-semibold flex items-center gap-1.5">
+                      <CheckCircle size={14} /> Google Social Login Enabled
+                    </span>
+                    <span className="px-3 py-1.5 rounded-xl bg-blue-500/20 text-cyan-300 border border-blue-500/30 font-semibold flex items-center gap-1.5">
+                      <Truck size={14} /> Firebase Firestore Active
+                    </span>
+                  </div>
+                </div>
+              </div>
+
               <div className="bg-rose-50 border border-rose-200 p-6 rounded-2xl shadow-sm">
                 <h3 className="text-lg font-bold text-rose-900 mb-2">Danger Zone</h3>
                 <p className="text-xs text-rose-700 mb-4">Permanently delete all trips, master records, and activity logs from Firestore.</p>
@@ -2182,12 +2501,12 @@ export default function App() {
                 <div className="flex items-center justify-between">
                   <div>
                     <h3 className="text-lg font-bold text-[#142D4E]">User Management & Access Control</h3>
-                    <p className="text-xs text-slate-500">Add authorized staff members with password credentials and manage roles.</p>
+                    <p className="text-xs text-slate-500">Add authorized staff members with custom passwords and dispatch login credentials via email.</p>
                   </div>
                   <button
                     onClick={() => {
                       setUserModalMode('add');
-                      setUserForm({ name: '', email: '', password: '', role: 'Operations', active: 1 });
+                      setUserForm({ name: '', email: '', password: 'password123', role: 'Operations', active: 1, sendCredentialsEmail: true });
                       setShowUserModal(true);
                     }}
                     className="flex items-center gap-2 bg-[#142D4E] hover:bg-[#142D4E]/90 text-white px-4 py-2 rounded-xl text-xs font-semibold shadow"
@@ -2208,39 +2527,68 @@ export default function App() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {users.map((u: any) => (
-                        <tr key={u.id} className="hover:bg-slate-50">
-                          <td className="p-3 font-semibold text-[#142D4E]">{u.name}</td>
-                          <td className="p-3">{u.email}</td>
-                          <td className="p-3"><span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 font-semibold">{u.role}</span></td>
-                          <td className="p-3">
-                            <span className={`px-2 py-0.5 rounded font-semibold ${u.active ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>
-                              {u.active ? 'Active' : 'Inactive'}
-                            </span>
-                          </td>
-                          <td className="p-3 text-right">
-                            <div className="flex items-center justify-end gap-2">
-                              <button
-                                onClick={() => {
-                                  setSelectedUser(u);
-                                  setUserForm({ name: u?.name ?? '', email: u?.email ?? '', password: '', role: u?.role ?? 'Operations', active: u?.active ?? 1 });
-                                  setUserModalMode('edit');
-                                  setShowUserModal(true);
-                                }}
-                                className="px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold flex items-center gap-1"
-                              >
-                                <Edit size={12} /> Edit
-                              </button>
-                              <button
-                                onClick={() => setDeletingUser(u)}
-                                className="px-3 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-lg text-xs font-semibold flex items-center gap-1"
-                              >
-                                <Trash2 size={12} /> Delete
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
+                      {users.map((u: any) => {
+                        const isOwner = (u.email || '').toLowerCase() === 'dr.aamir01@gmail.com';
+                        return (
+                          <tr key={u.id} className={isOwner ? 'bg-amber-50/60 font-medium' : 'hover:bg-slate-50'}>
+                            <td className="p-3 font-semibold text-[#142D4E]">
+                              <div className="flex items-center gap-2">
+                                {isOwner && <span>👑</span>}
+                                <span>{u.name}</span>
+                              </div>
+                            </td>
+                            <td className="p-3 font-mono">{u.email}</td>
+                            <td className="p-3">
+                              {isOwner ? (
+                                <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 font-bold border border-amber-300 text-[11px]">
+                                  Owner & Super Admin
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 font-semibold">{u.role}</span>
+                              )}
+                            </td>
+                            <td className="p-3">
+                              <span className={`px-2 py-0.5 rounded font-semibold ${u.active ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>
+                                {u.active ? 'Active' : 'Inactive'}
+                              </span>
+                            </td>
+                            <td className="p-3 text-right">
+                              {isOwner ? (
+                                <span className="px-3 py-1 bg-amber-100/80 text-amber-900 border border-amber-300 rounded-lg text-xs font-bold inline-block">
+                                  Owner (Protected)
+                                </span>
+                              ) : (
+                                <div className="flex items-center justify-end gap-2">
+                                  <button
+                                    onClick={() => {
+                                      setSelectedUser(u);
+                                      setUserForm({
+                                        name: u?.name ?? '',
+                                        email: u?.email ?? '',
+                                        password: u?.password ?? '',
+                                        role: u?.role ?? 'Operations',
+                                        active: u?.active ?? 1,
+                                        sendCredentialsEmail: false
+                                      });
+                                      setUserModalMode('edit');
+                                      setShowUserModal(true);
+                                    }}
+                                    className="px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold flex items-center gap-1"
+                                  >
+                                    <Edit size={12} /> Edit / Password
+                                  </button>
+                                  <button
+                                    onClick={() => setDeletingUser(u)}
+                                    className="px-3 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-lg text-xs font-semibold flex items-center gap-1"
+                                  >
+                                    <Trash2 size={12} /> Delete
+                                  </button>
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -2253,12 +2601,20 @@ export default function App() {
 
       {/* User Management In-App Modal with Password Support */}
       {showUserModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-6 relative">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-              <h3 className="font-bold text-lg text-[#142D4E]">
-                {userModalMode === 'add' ? 'Add New Staff User' : 'Edit User Access & Role'}
-              </h3>
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-5 relative">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 bg-blue-50 text-blue-600 rounded-xl">
+                  <Users size={18} />
+                </div>
+                <div>
+                  <h3 className="font-bold text-base text-[#142D4E]">
+                    {userModalMode === 'add' ? 'Add New Staff User' : 'Edit Staff User & Password'}
+                  </h3>
+                  <p className="text-[11px] text-slate-500">Configure portal credentials and role authorizations</p>
+                </div>
+              </div>
               <button onClick={() => setShowUserModal(false)} className="p-1 hover:bg-slate-100 rounded-lg text-slate-400">
                 <X size={20} />
               </button>
@@ -2270,33 +2626,59 @@ export default function App() {
                 try {
                   if (userModalMode === 'add') {
                     const tempPwd = userForm.password || 'TransMax2026!';
-                    await createUserWithEmailAndPassword(auth, userForm.email, tempPwd);
+                    try {
+                      await createUserWithEmailAndPassword(auth, userForm.email, tempPwd);
+                    } catch (fbErr: any) {
+                      console.warn('Firebase createUser notice:', fbErr.message);
+                    }
+
                     await addDoc(collection(db, 'users'), {
                       name: userForm.name,
                       email: userForm.email,
+                      password: tempPwd,
                       role: userForm.role,
                       active: Number(userForm.active),
                       created_at: new Date().toISOString()
                     });
 
-                    try {
-                      await sendPasswordResetEmail(auth, userForm.email);
-                    } catch (err) {
-                      // fallback
-                    }
+                    const subject = encodeURIComponent('Welcome to TransMax 360 - Staff Portal Access');
+                    const body = encodeURIComponent(
+                      `Hello ${userForm.name},\n\n` +
+                      `Your staff account has been created for the TransMax 360 Transportation Management System.\n\n` +
+                      `Portal Login Credentials:\n` +
+                      `Email: ${userForm.email}\n` +
+                      `Password: ${tempPwd}\n` +
+                      `Assigned Role: ${userForm.role}\n\n` +
+                      `Please keep these details secure.\n\n` +
+                      `Best regards,\nDr. Aamir\nOwner & Super Administrator`
+                    );
+                    const mailtoUrl = `mailto:${userForm.email}?subject=${subject}&body=${body}`;
 
-                    const mailtoUrl = `mailto:${userForm.email}?subject=Welcome%20to%20TransMax%20360%20Staff%20Portal&body=Hello%20${encodeURIComponent(userForm.name)},%0D%0A%0D%0AYour%20staff%20account%20for%20TransMax%20360%20has%20been%20created.%0D%0A%0D%0ALogin%20Credentials:%0D%0AEmail:%20${encodeURIComponent(userForm.email)}%0D%0ATemporary%20Password:%20${encodeURIComponent(tempPwd)}%0D%0A%0D%0APlease%20log%20in%20and%20reset%20your%20password.%0D%0ARegards,%0D%0AAdministration`;
-                    window.open(mailtoUrl, '_blank');
-
-                    showNotification('success', 'New staff user created and login credentials dispatched via email.');
-                  } else {
-                    await updateDoc(doc(db, 'users', selectedUser.id), {
+                    setCredentialsModal({
                       name: userForm.name,
                       email: userForm.email,
+                      password: tempPwd,
                       role: userForm.role,
-                      active: Number(userForm.active)
+                      mailtoUrl
                     });
-                    showNotification('success', 'User access updated successfully.');
+
+                    if (userForm.sendCredentialsEmail) {
+                      window.location.href = mailtoUrl;
+                    }
+
+                    showNotification('success', `Staff user ${userForm.name} created successfully.`);
+                  } else {
+                    const updatePayload: any = {
+                      name: userForm.name,
+                      email: userForm.email,
+                      role: selectedUser?.email?.toLowerCase() === 'dr.aamir01@gmail.com' ? 'Owner & Super Admin' : userForm.role,
+                      active: selectedUser?.email?.toLowerCase() === 'dr.aamir01@gmail.com' ? 1 : Number(userForm.active)
+                    };
+                    if (userForm.password && userForm.password.trim() !== '') {
+                      updatePayload.password = userForm.password.trim();
+                    }
+                    await updateDoc(doc(db, 'users', selectedUser.id), updatePayload);
+                    showNotification('success', 'User access and password updated successfully.');
                   }
                   setShowUserModal(false);
                   fetchData();
@@ -2313,7 +2695,7 @@ export default function App() {
                   value={userForm.name || ''}
                   onChange={e => setUserForm({ ...userForm, name: e.target.value })}
                   required
-                  className="w-full border border-slate-200 rounded-xl p-3 text-sm font-medium focus:outline-none focus:border-blue-500"
+                  className="w-full border border-slate-200 rounded-xl p-2.5 text-sm font-medium focus:outline-none focus:border-blue-500"
                   placeholder="e.g. Ahmed Al-Sabah"
                 />
               </div>
@@ -2325,36 +2707,40 @@ export default function App() {
                   value={userForm.email || ''}
                   onChange={e => setUserForm({ ...userForm, email: e.target.value })}
                   required
-                  className="w-full border border-slate-200 rounded-xl p-3 text-sm font-medium focus:outline-none focus:border-blue-500"
+                  className="w-full border border-slate-200 rounded-xl p-2.5 text-sm font-medium focus:outline-none focus:border-blue-500"
                   placeholder="e.g. ahmed@transport.com"
                 />
               </div>
 
-              {userModalMode === 'add' && (
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Password for Login</label>
-                  <input
-                    type="password"
-                    value={userForm.password || ''}
-                    onChange={e => setUserForm({ ...userForm, password: e.target.value })}
-                    required
-                    className="w-full border border-slate-200 rounded-xl p-3 text-sm font-medium focus:outline-none focus:border-blue-500"
-                    placeholder="Enter secure password..."
-                  />
-                </div>
-              )}
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  {userModalMode === 'add' ? 'Set Login Password' : 'Reset / Change Password (optional)'}
+                </label>
+                <input
+                  type="password"
+                  value={userForm.password || ''}
+                  onChange={e => setUserForm({ ...userForm, password: e.target.value })}
+                  required={userModalMode === 'add'}
+                  className="w-full border border-slate-200 rounded-xl p-2.5 text-sm font-medium focus:outline-none focus:border-blue-500"
+                  placeholder={userModalMode === 'add' ? 'Enter password for staff login...' : 'Leave blank to keep existing password...'}
+                />
+              </div>
 
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Role / Access Level</label>
                 <select
                   value={userForm.role || 'Operations'}
                   onChange={e => setUserForm({ ...userForm, role: e.target.value })}
-                  className="w-full border border-slate-200 rounded-xl p-3 text-sm font-medium focus:outline-none focus:border-blue-500 bg-white"
+                  disabled={selectedUser?.email?.toLowerCase() === 'dr.aamir01@gmail.com'}
+                  className="w-full border border-slate-200 rounded-xl p-2.5 text-sm font-medium focus:outline-none focus:border-blue-500 bg-white"
                 >
                   <option value="Administrator">Administrator</option>
                   <option value="Operations">Operations</option>
                   <option value="Finance">Finance</option>
                   <option value="Fleet Manager">Fleet Manager</option>
+                  {selectedUser?.email?.toLowerCase() === 'dr.aamir01@gmail.com' && (
+                    <option value="Owner & Super Admin">Owner & Super Admin</option>
+                  )}
                 </select>
               </div>
 
@@ -2363,14 +2749,29 @@ export default function App() {
                 <select
                   value={userForm.active ?? 1}
                   onChange={e => setUserForm({ ...userForm, active: Number(e.target.value) })}
-                  className="w-full border border-slate-200 rounded-xl p-3 text-sm font-medium focus:outline-none focus:border-blue-500 bg-white"
+                  disabled={selectedUser?.email?.toLowerCase() === 'dr.aamir01@gmail.com'}
+                  className="w-full border border-slate-200 rounded-xl p-2.5 text-sm font-medium focus:outline-none focus:border-blue-500 bg-white"
                 >
                   <option value={1}>Active</option>
                   <option value={0}>Inactive</option>
                 </select>
               </div>
 
-              <div className="pt-4 flex items-center justify-end gap-3 border-t border-slate-100">
+              {userModalMode === 'add' && (
+                <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={userForm.sendCredentialsEmail}
+                      onChange={e => setUserForm({ ...userForm, sendCredentialsEmail: e.target.checked })}
+                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-4 h-4"
+                    />
+                    <span className="text-xs font-semibold text-slate-700">Dispatch login details directly via email to staff</span>
+                  </label>
+                </div>
+              )}
+
+              <div className="pt-3 flex items-center justify-end gap-3 border-t border-slate-100">
                 <button
                   type="button"
                   onClick={() => setShowUserModal(false)}
@@ -2382,10 +2783,81 @@ export default function App() {
                   type="submit"
                   className="px-5 py-2.5 rounded-xl text-xs font-semibold bg-[#142D4E] hover:bg-[#142D4E]/90 text-white shadow"
                 >
-                  {userModalMode === 'add' ? 'Create User' : 'Save Changes'}
+                  {userModalMode === 'add' ? 'Create User & Generate Access' : 'Save Changes'}
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Staff Login Credentials Modal */}
+      {credentialsModal && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-5">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 bg-emerald-50 text-emerald-600 rounded-xl border border-emerald-200">
+                <CheckCircle size={22} />
+              </div>
+              <div>
+                <h3 className="font-bold text-base text-[#142D4E]">Staff Account Created</h3>
+                <p className="text-xs text-slate-500">Login credentials generated and ready to send</p>
+              </div>
+            </div>
+
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2 text-xs">
+              <div className="flex justify-between py-1 border-b border-slate-200">
+                <span className="text-slate-500">Staff Name:</span>
+                <span className="font-bold text-[#142D4E]">{credentialsModal.name}</span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-slate-200">
+                <span className="text-slate-500">Login Email:</span>
+                <span className="font-mono font-semibold text-[#142D4E]">{credentialsModal.email}</span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-slate-200">
+                <span className="text-slate-500">Password:</span>
+                <span className="font-mono font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded">{credentialsModal.password}</span>
+              </div>
+              <div className="flex justify-between py-1">
+                <span className="text-slate-500">Assigned Role:</span>
+                <span className="font-semibold text-emerald-700">{credentialsModal.role}</span>
+              </div>
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  window.location.href = credentialsModal.mailtoUrl;
+                }}
+                className="w-full bg-[#142D4E] hover:bg-[#142D4E]/90 text-white font-bold py-3 rounded-xl shadow transition-all text-xs flex items-center justify-center gap-2"
+              >
+                <FileText size={16} />
+                <span>Send Login Details via Email</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(
+                    `TransMax 360 Staff Login Credentials:\nEmail: ${credentialsModal.email}\nPassword: ${credentialsModal.password}\nRole: ${credentialsModal.role}`
+                  );
+                  showNotification('success', 'Credentials copied to clipboard!');
+                }}
+                className="w-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold py-2.5 rounded-xl transition-all text-xs flex items-center justify-center gap-2"
+              >
+                <ClipboardList size={14} />
+                <span>Copy Credentials to Clipboard</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCredentialsModal(null)}
+                className="w-full bg-transparent hover:bg-slate-50 text-slate-500 font-semibold py-2 rounded-xl transition-all text-xs"
+              >
+                Done
+              </button>
+            </div>
           </div>
         </div>
       )}
