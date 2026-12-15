@@ -48,13 +48,36 @@ import * as XLSX from 'xlsx-js-style';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 
+import { db, auth, testConnection } from './firebase';
+import {
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
+  signOut,
+  onAuthStateChanged
+} from 'firebase/auth';
+import {
+  collection,
+  getDocs,
+  addDoc,
+  updateDoc,
+  deleteDoc,
+  doc,
+  setDoc,
+  query,
+  where,
+  orderBy,
+  writeBatch
+} from 'firebase/firestore';
+
 export default function App() {
   // Navigation & UI State
   const [currentView, setCurrentView] = useState<'landing' | 'app'>('landing');
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [showForgotPassword, setShowForgotPassword] = useState(false);
   const [recoveryEmail, setRecoveryEmail] = useState('');
-  const [loginPin, setLoginPin] = useState('');
+  const [loginEmail, setLoginEmail] = useState('admin@transport.com');
+  const [loginPassword, setLoginPassword] = useState('password123');
   const [activeTab, setActiveTab] = useState<'dashboard' | 'register' | 'add_trip' | 'fleet' | 'client_status' | 'client_report' | 'financial_summary' | 'commission_report' | 'supplier_report' | 'settings'>('dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [loading, setLoading] = useState(false);
@@ -87,14 +110,16 @@ export default function App() {
   const [editingMaster, setEditingMaster] = useState<any | null>(null);
   const [showMasterModal, setShowMasterModal] = useState(false);
   const [showTripModal, setShowTripModal] = useState(false);
-  const [deletingItem, setDeletingItem] = useState<{ type: 'trip' | 'master'; id: number; name: string } | null>(null);
+  const [deletingItem, setDeletingItem] = useState<{ type: 'trip' | 'master'; id: string; name: string } | null>(null);
   const [showResetModal, setShowResetModal] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [printPreview, setPrintPreview] = useState<{ title: string; data: any[]; type: string } | null>(null);
+  
+  // User Management Modal states
   const [showUserModal, setShowUserModal] = useState(false);
   const [userModalMode, setUserModalMode] = useState<'add' | 'edit'>('add');
   const [selectedUser, setSelectedUser] = useState<any | null>(null);
-  const [userForm, setUserForm] = useState({ name: '', email: '', role: 'Operations', active: 1 });
+  const [userForm, setUserForm] = useState({ name: '', email: '', password: '', role: 'Operations', active: 1 });
   const [deletingUser, setDeletingUser] = useState<any | null>(null);
 
   // New Trip form state
@@ -137,38 +162,196 @@ export default function App() {
     setTimeout(() => setNotification(null), 4000);
   };
 
-  // Fetch all data
+  // Seed default demo data in Firestore if empty
+  const seedFirestoreIfNeeded = async () => {
+    try {
+      const mSnap = await getDocs(collection(db, 'master_records'));
+      if (mSnap.empty) {
+        // Seed settings
+        await setDoc(doc(db, 'settings', 'company_name'), { key: 'company_name', value: 'Al-Naqil Logistics & Transport' });
+        await setDoc(doc(db, 'settings', 'currency'), { key: 'currency', value: 'SAR' });
+
+        // Seed users
+        await addDoc(collection(db, 'users'), { name: 'System Administrator', email: 'admin@transport.com', role: 'Administrator', active: 1, created_at: new Date().toISOString() });
+        await addDoc(collection(db, 'users'), { name: 'Operations Manager', email: 'ops@transport.com', role: 'Operations', active: 1, created_at: new Date().toISOString() });
+        await addDoc(collection(db, 'users'), { name: 'Finance Controller', email: 'finance@transport.com', role: 'Finance', active: 1, created_at: new Date().toISOString() });
+
+        // Seed master records
+        const m1Ref = await addDoc(collection(db, 'master_records'), {
+          driver_name: 'Ahmed Al-Balushi', vehicle_number: 'ABC-1234', truck_type: 'Flatbed 40ft', status: 'Active', notes: 'Primary fleet truck', driver_contact_number: '+966 50 111 2233', contractor_company_name: 'Gulf Logistics Contracting', contractor_contact_number: '+966 11 444 5566', arranged_by: 'Mohammed Khan', commission_per_delivery: 150, agreed_rate_per_delivery: 1900, created_at: new Date().toISOString()
+        });
+        const m2Ref = await addDoc(collection(db, 'master_records'), {
+          driver_name: 'Salem Al-Harbi', vehicle_number: 'XYZ-5678', truck_type: 'Lowbed 50ft', status: 'Active', notes: 'Heavy pipes specialist', driver_contact_number: '+966 55 222 3344', contractor_company_name: 'Arabian Heavy Haul', contractor_contact_number: '+966 12 555 6677', arranged_by: 'Mohammed Khan', commission_per_delivery: 200, agreed_rate_per_delivery: 2400, created_at: new Date().toISOString()
+        });
+        const m3Ref = await addDoc(collection(db, 'master_records'), {
+          driver_name: 'Rashid Al-Kaabi', vehicle_number: 'DEF-9012', truck_type: 'Curtainsider', status: 'Active', notes: 'Standard regional runs', driver_contact_number: '+966 56 333 4455', contractor_company_name: 'Desert Star Transport', contractor_contact_number: '+966 13 666 7788', arranged_by: 'Ali Hassan', commission_per_delivery: 120, agreed_rate_per_delivery: 1600, created_at: new Date().toISOString()
+        });
+
+        // Seed trips
+        await addDoc(collection(db, 'trips'), {
+          trip_id: 'TR-00001', master_record_id: m1Ref.id, select_driver_or_vehicle: 'Ahmed Al-Balushi / ABC-1234', driver_name: 'Ahmed Al-Balushi', driver_contact_number: '+966 50 111 2233', vehicle_number: 'ABC-1234', trailer_type: 'Flatbed 40ft', supplier_contractor: 'Gulf Logistics Contracting', description: 'Steel Line Pipes 24inch', number_of_pipes_loaded: 42, loading_site: 'Jubail Industrial Port', loading_date: '2026-02-01', loading_time: '08:30', offloading_site: 'Riyadh Storage Yard 3', unloading_date: '2026-02-02', unloading_time: '14:00', manual_rate: null, trip_rate_applied: 1900, waiting_charges_applicable: 'Applicable', waiting_detention_charges: 500, delivery_status: 'Delivered', delivery_completed_date: '2026-02-02', trips: 1, total_payable: 2400, driver_vehicle_arranged_by: 'Mohammed Khan', commission: 150, remarks: 'Completed on schedule', created_at: new Date().toISOString()
+        });
+        await addDoc(collection(db, 'trips'), {
+          trip_id: 'TR-00002', master_record_id: m2Ref.id, select_driver_or_vehicle: 'Salem Al-Harbi / XYZ-5678', driver_name: 'Salem Al-Harbi', driver_contact_number: '+966 55 222 3344', vehicle_number: 'XYZ-5678', trailer_type: 'Lowbed 50ft', supplier_contractor: 'Arabian Heavy Haul', description: 'Coated Carbon Steel Pipes', number_of_pipes_loaded: 28, loading_site: 'Dammam Port Yard B', loading_date: '2026-02-03', loading_time: '09:15', offloading_site: 'NEOM Logistics Hub', unloading_date: '2026-02-05', unloading_time: '16:30', manual_rate: 2500, trip_rate_applied: 2500, waiting_charges_applicable: 'Not Applicable', waiting_detention_charges: 0, delivery_status: 'Delivered', delivery_completed_date: '2026-02-05', trips: 1, total_payable: 2500, driver_vehicle_arranged_by: 'Mohammed Khan', commission: 200, remarks: 'Manual rate applied due to long distance', created_at: new Date().toISOString()
+        });
+        await addDoc(collection(db, 'trips'), {
+          trip_id: 'TR-00003', master_record_id: m3Ref.id, select_driver_or_vehicle: 'Rashid Al-Kaabi / DEF-9012', driver_name: 'Rashid Al-Kaabi', driver_contact_number: '+966 56 333 4455', vehicle_number: 'DEF-9012', trailer_type: 'Curtainsider', supplier_contractor: 'Desert Star Transport', description: 'Polyethylene Water Pipes', number_of_pipes_loaded: 65, loading_site: 'Jeddah Pipe Plant', loading_date: '2026-02-10', loading_time: '07:00', offloading_site: 'Mecca Distribution Centre', unloading_date: '2026-02-10', unloading_time: '19:00', manual_rate: null, trip_rate_applied: 1600, waiting_charges_applicable: 'Applicable', waiting_detention_charges: 300, delivery_status: 'Dispatched to Offloading', delivery_completed_date: '', trips: 1, total_payable: 1900, driver_vehicle_arranged_by: 'Ali Hassan', commission: 120, remarks: 'In transit', created_at: new Date().toISOString()
+        });
+      }
+    } catch (err) {
+      console.error('Seeding error:', err);
+    }
+  };
+
+  // Fetch all data from Firestore and compute summaries client-side
   const fetchData = async () => {
     setLoading(true);
     try {
-      const [mRes, tRes, csRes, crRes, fsRes, comRes, supRes, dashRes, setRes, uRes, aRes] = await Promise.all([
-        fetch('/api/master-records').then(r => r.json()),
-        fetch('/api/trips').then(r => r.json()),
-        fetch('/api/client-status').then(r => r.json()),
-        fetch(`/api/client-report?startDate=${startDate}&endDate=${endDate}&dateType=${reportDateType}&status=${reportStatus}&showUndated=${reportShowUndated}`).then(r => r.json()),
-        fetch(`/api/financial-summary?startDate=${startDate}&endDate=${endDate}`).then(r => r.json()),
-        fetch(`/api/commission-report?startDate=${startDate}&endDate=${endDate}`).then(r => r.json()),
-        fetch(`/api/supplier-report?startDate=${startDate}&endDate=${endDate}`).then(r => r.json()),
-        fetch(`/api/dashboard?startDate=${startDate}&endDate=${endDate}`).then(r => r.json()),
-        fetch('/api/settings').then(r => r.json()),
-        fetch('/api/users').then(r => r.json()),
-        fetch('/api/audit-logs').then(r => r.json())
+      await testConnection();
+      await seedFirestoreIfNeeded();
+
+      const [mSnap, tSnap, setSnap, uSnap, aSnap] = await Promise.all([
+        getDocs(collection(db, 'master_records')),
+        getDocs(collection(db, 'trips')),
+        getDocs(collection(db, 'settings')),
+        getDocs(collection(db, 'users')),
+        getDocs(collection(db, 'audit_logs'))
       ]);
 
-      setMasterRecords(mRes);
-      setTrips(tRes);
-      setClientStatusList(csRes);
-      setClientReportData(crRes);
-      setFinancialSummary(fsRes);
-      setCommissionReport(comRes);
-      setSupplierReport(supRes);
-      setDashboardData(dashRes);
-      setSettings(setRes);
-      setUsers(uRes);
-      setAuditLogs(aRes);
+      const mList = mSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+      const tList = tSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+      const uList = uSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+      const aList = aSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+
+      const settingsObj: any = {};
+      setSnap.docs.forEach(d => {
+        const data = d.data();
+        if (data.key) settingsObj[data.key] = data.value;
+      });
+
+      setMasterRecords(mList);
+      setTrips(tList);
+      setUsers(uList);
+      setSettings(settingsObj);
+      setAuditLogs(aList);
+
+      // Compute client-side reports & dashboard metrics based on date range
+      const filteredTrips = tList.filter((t: any) => {
+        const d = t.loading_date || '';
+        return d >= startDate && d <= endDate;
+      });
+
+      // KPIs
+      const totalTrips = filteredTrips.length;
+      const completedDeliveries = filteredTrips.filter((t: any) => t.delivery_status === 'Delivered').length;
+      const payableToSuppliers = filteredTrips.reduce((acc: number, t: any) => acc + (Number(t.total_payable) || 0), 0);
+      const pendingTrips = filteredTrips.filter((t: any) => t.delivery_status !== 'Delivered' && t.delivery_status !== 'Cancelled').length;
+      const commissionPayable = filteredTrips.reduce((acc: number, t: any) => acc + (Number(t.commission) || 0), 0);
+
+      // Client Status List (aggregated by supplier/contractor)
+      const supplierMap: any = {};
+      filteredTrips.forEach((t: any) => {
+        const sup = t.supplier_contractor || 'Direct Fleet';
+        if (!supplierMap[sup]) {
+          supplierMap[sup] = { supplier: sup, total_trips: 0, completed_deliveries: 0, total_pipes: 0, total_payable: 0 };
+        }
+        supplierMap[sup].total_trips += 1;
+        if (t.delivery_status === 'Delivered') supplierMap[sup].completed_deliveries += 1;
+        supplierMap[sup].total_pipes += Number(t.number_of_pipes_loaded) || 0;
+        supplierMap[sup].total_payable += Number(t.total_payable) || 0;
+      });
+      const csList = Object.values(supplierMap);
+      setClientStatusList(csList);
+
+      // Client Report
+      setClientReportData({
+        rows: filteredTrips,
+        totals: {
+          totalTrips,
+          deliveredTrips: completedDeliveries,
+          totalPipes: filteredTrips.reduce((acc: number, t: any) => acc + (Number(t.number_of_pipes_loaded) || 0), 0),
+          totalWaitingCharges: filteredTrips.reduce((acc: number, t: any) => acc + (Number(t.waiting_detention_charges) || 0), 0)
+        }
+      });
+
+      // Financial Summary
+      const truckMap: any = {};
+      const driverMap: any = {};
+      filteredTrips.forEach((t: any) => {
+        const truck = t.vehicle_number || 'Unknown';
+        const driver = t.driver_name || 'Unknown';
+        
+        if (!truckMap[truck]) truckMap[truck] = { vehicle_number: truck, trailer_type: t.trailer_type, trips: 0, completed_deliveries: 0, total_payable: 0 };
+        truckMap[truck].trips += 1;
+        if (t.delivery_status === 'Delivered') truckMap[truck].completed_deliveries += 1;
+        truckMap[truck].total_payable += Number(t.total_payable) || 0;
+
+        if (!driverMap[driver]) driverMap[driver] = { driver_name: driver, vehicle_number: truck, trips: 0, completed_deliveries: 0, total_payable: 0 };
+        driverMap[driver].trips += 1;
+        if (t.delivery_status === 'Delivered') driverMap[driver].completed_deliveries += 1;
+        driverMap[driver].total_payable += Number(t.total_payable) || 0;
+      });
+
+      setFinancialSummary({
+        metrics: { totalTrips, completedDeliveries, payableToSuppliers, pendingTrips },
+        truckSummary: Object.values(truckMap),
+        driverSummary: Object.values(driverMap)
+      });
+
+      // Commission Report
+      const commMap: any = {};
+      filteredTrips.forEach((t: any) => {
+        const arranged = t.driver_vehicle_arranged_by || 'Unassigned';
+        if (!commMap[arranged]) commMap[arranged] = { arranged_by: arranged, trips: 0, completed_deliveries: 0, commission: 0 };
+        commMap[commMap[arranged]] = commMap[arranged] || { arranged_by: arranged, trips: 0, completed_deliveries: 0, commission: 0 };
+        commMap[arranged].trips += 1;
+        if (t.delivery_status === 'Delivered') commMap[arranged].completed_deliveries += 1;
+        commMap[arranged].commission += Number(t.commission) || 0;
+      });
+      const commRows = Object.values(commMap);
+      setCommissionReport({
+        rows: commRows,
+        totalCommission: commRows.reduce((acc: number, c: any) => acc + (c.commission || 0), 0)
+      });
+
+      // Supplier Report
+      const supMap: any = {};
+      filteredTrips.forEach((t: any) => {
+        const key = `${t.supplier_contractor || 'Direct'}-${t.vehicle_number}`;
+        if (!supMap[key]) {
+          supMap[key] = {
+            supplier: t.supplier_contractor || 'Direct Fleet',
+            driver_name: t.driver_name,
+            vehicle_number: t.vehicle_number,
+            driver_contact_number: t.driver_contact_number,
+            total_trips: 0,
+            completed_trips: 0,
+            pipes_delivered: 0,
+            payable: 0
+          };
+        }
+        supMap[key].total_trips += 1;
+        if (t.delivery_status === 'Delivered') {
+          supMap[key].completed_trips += 1;
+          supMap[key].pipes_delivered += Number(t.number_of_pipes_loaded) || 0;
+        }
+        supMap[key].payable += Number(t.total_payable) || 0;
+      });
+      setSupplierReport(Object.values(supMap));
+
+      // Dashboard
+      setDashboardData({
+        kpis: { totalTrips, completedDeliveries, payableToSuppliers, pendingTrips, commissionPayable },
+        charts: {
+          tripsByTruck: Object.values(truckMap),
+          completedPayableByTruck: Object.values(truckMap),
+          tripsByDriver: Object.values(driverMap)
+        },
+        supplierBreakdown: csList
+      });
+
     } catch (err) {
-      console.error('Failed to fetch data', err);
-      showNotification('error', 'Failed to synchronize with server database.');
+      console.error('Failed to fetch data from Firestore', err);
     } finally {
       setLoading(false);
     }
@@ -177,6 +360,31 @@ export default function App() {
   useEffect(() => {
     fetchData();
   }, [startDate, endDate, reportDateType, reportStatus, reportShowUndated]);
+
+  // Helper calculation function
+  const calculateTripValues = (input: any, masterRecord: any) => {
+    const status = input.delivery_status || 'Pending Loading';
+    const isCancelled = status === 'Cancelled';
+    const isBlank = !status || status === '';
+
+    const trips = (isBlank || isCancelled) ? 0 : 1;
+    const manualRate = input.manual_rate !== undefined && input.manual_rate !== null && input.manual_rate !== '' ? Number(input.manual_rate) : null;
+    const agreedRate = masterRecord ? Number(masterRecord.agreed_rate_per_delivery || 0) : Number(input.trip_rate_applied || 0);
+    const tripRateApplied = manualRate !== null ? manualRate : agreedRate;
+
+    const waitingApplicable = input.waiting_charges_applicable === 'Applicable';
+    const waitingCharges = waitingApplicable ? Number(input.waiting_detention_charges || 0) : 0;
+
+    const totalPayable = (isBlank || isCancelled) ? 0 : (tripRateApplied * trips) + waitingCharges;
+    const commission = isCancelled ? 0 : Number(masterRecord ? masterRecord.commission_per_delivery || 0 : (input.commission || 0));
+
+    return {
+      trips,
+      trip_rate_applied: tripRateApplied,
+      total_payable: totalPayable,
+      commission
+    };
+  };
 
   // Handle Excel Import for Master Records
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -189,16 +397,35 @@ export default function App() {
         const wb = XLSX.read(bstr, { type: 'binary' });
         const wsname = wb.SheetNames[0];
         const ws = wb.Sheets[wsname];
-        const data = XLSX.utils.sheet_to_json(ws);
+        const data = XLSX.utils.sheet_to_json(ws) as any[];
         
-        const res = await fetch('/api/import/master-records', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ records: data })
+        let imported = 0;
+        for (const r of data) {
+          await addDoc(collection(db, 'master_records'), {
+            driver_name: r.driver_name || r['Driver Name'] || '',
+            vehicle_number: r.vehicle_number || r['Vehicle Number'] || '',
+            truck_type: r.truck_type || r['Truck Type'] || 'Flatbed 40ft',
+            status: r.status || r['Status'] || 'Active',
+            notes: r.notes || r['Notes'] || '',
+            driver_contact_number: r.driver_contact_number || r['Driver Contact Number'] || '',
+            contractor_company_name: r.contractor_company_name || r['Contractor Company Name'] || '',
+            contractor_contact_number: r.contractor_contact_number || r['Contractor Contact Number'] || '',
+            arranged_by: r.arranged_by || r['Arranged By'] || '',
+            commission_per_delivery: Number(r.commission_per_delivery || r['Commission per Delivery (SAR)'] || 150),
+            agreed_rate_per_delivery: Number(r.agreed_rate_per_delivery || r['Agreed Rate per Delivery (SAR)'] || 1900),
+            created_at: new Date().toISOString()
+          });
+          imported++;
+        }
+
+        await addDoc(collection(db, 'audit_logs'), {
+          entity_type: 'master_records',
+          action: 'IMPORT',
+          new_values: `Imported ${imported} records`,
+          created_at: new Date().toISOString()
         });
-        const result = await res.json();
-        if (!res.ok) throw new Error(result.error);
-        showNotification('success', `Successfully imported ${result.imported} master records.`);
+
+        showNotification('success', `Successfully imported ${imported} master records.`);
         fetchData();
       } catch (err: any) {
         showNotification('error', 'Import failed: ' + err.message);
@@ -211,41 +438,81 @@ export default function App() {
   const handleSaveTrip = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const url = editingTrip ? `/api/trips/${editingTrip.id}` : '/api/trips';
-      const method = editingTrip ? 'PUT' : 'POST';
+      const masterRecord = masterRecords.find((m: any) => String(m.id) === String(tripForm.master_record_id));
+      const calc = calculateTripValues(tripForm, masterRecord);
 
-      const res = await fetch(url, {
-        method,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(tripForm)
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to save trip');
+      const tripPayload = {
+        trip_id: editingTrip ? editingTrip.trip_id : `TR-${Math.floor(10000 + Math.random() * 90000)}`,
+        master_record_id: tripForm.master_record_id,
+        select_driver_or_vehicle: masterRecord ? `${masterRecord.driver_name} / ${masterRecord.vehicle_number}` : tripForm.select_driver_or_vehicle,
+        driver_name: masterRecord ? masterRecord.driver_name : '',
+        driver_contact_number: masterRecord ? masterRecord.driver_contact_number : '',
+        vehicle_number: masterRecord ? masterRecord.vehicle_number : '',
+        trailer_type: masterRecord ? masterRecord.truck_type : '',
+        supplier_contractor: masterRecord ? masterRecord.contractor_company_name : '',
+        description: tripForm.description,
+        number_of_pipes_loaded: Number(tripForm.number_of_pipes_loaded),
+        loading_site: tripForm.loading_site,
+        loading_date: tripForm.loading_date,
+        loading_time: tripForm.loading_time,
+        offloading_site: tripForm.offloading_site,
+        unloading_date: tripForm.unloading_date,
+        unloading_time: tripForm.unloading_time,
+        manual_rate: tripForm.manual_rate !== '' ? Number(tripForm.manual_rate) : null,
+        trip_rate_applied: calc.trip_rate_applied,
+        waiting_charges_applicable: tripForm.waiting_charges_applicable,
+        waiting_detention_charges: Number(tripForm.waiting_detention_charges || 0),
+        delivery_status: tripForm.delivery_status,
+        delivery_completed_date: tripForm.delivery_completed_date,
+        trips: calc.trips,
+        total_payable: calc.total_payable,
+        driver_vehicle_arranged_by: masterRecord ? masterRecord.arranged_by : '',
+        commission: calc.commission,
+        remarks: tripForm.remarks,
+        updated_at: new Date().toISOString()
+      };
 
-      showNotification('success', editingTrip ? 'Trip updated successfully.' : 'New trip created successfully.');
+      if (editingTrip) {
+        await updateDoc(doc(db, 'trips', editingTrip.id), tripPayload);
+        await addDoc(collection(db, 'audit_logs'), {
+          entity_type: 'trips',
+          action: 'UPDATE',
+          new_values: `Updated trip ${tripPayload.trip_id}`,
+          created_at: new Date().toISOString()
+        });
+        showNotification('success', 'Trip updated successfully.');
+      } else {
+        await addDoc(collection(db, 'trips'), { ...tripPayload, created_at: new Date().toISOString() });
+        await addDoc(collection(db, 'audit_logs'), {
+          entity_type: 'trips',
+          action: 'CREATE',
+          new_values: `Created trip ${tripPayload.trip_id}`,
+          created_at: new Date().toISOString()
+        });
+        showNotification('success', 'New trip created successfully.');
+      }
+
       setShowTripModal(false);
       setEditingTrip(null);
       fetchData();
-      if (!editingTrip) {
-        setTripForm({
-          master_record_id: '',
-          select_driver_or_vehicle: '',
-          description: '',
-          number_of_pipes_loaded: 30,
-          loading_site: 'Jubail Industrial Port',
-          loading_date: new Date().toISOString().split('T')[0],
-          loading_time: '08:00',
-          offloading_site: 'Riyadh Storage Yard',
-          unloading_date: new Date().toISOString().split('T')[0],
-          unloading_time: '16:00',
-          manual_rate: '',
-          waiting_charges_applicable: 'Not Applicable',
-          waiting_detention_charges: 0,
-          delivery_status: 'Pending Loading',
-          delivery_completed_date: '',
-          remarks: ''
-        });
-      }
+      setTripForm({
+        master_record_id: '',
+        select_driver_or_vehicle: '',
+        description: '',
+        number_of_pipes_loaded: 30,
+        loading_site: 'Jubail Industrial Port',
+        loading_date: new Date().toISOString().split('T')[0],
+        loading_time: '08:00',
+        offloading_site: 'Riyadh Storage Yard',
+        unloading_date: new Date().toISOString().split('T')[0],
+        unloading_time: '16:00',
+        manual_rate: '',
+        waiting_charges_applicable: 'Not Applicable',
+        waiting_detention_charges: 0,
+        delivery_status: 'Pending Loading',
+        delivery_completed_date: '',
+        remarks: ''
+      });
     } catch (err: any) {
       showNotification('error', err.message);
     }
@@ -255,18 +522,26 @@ export default function App() {
   const handleSaveMaster = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const url = editingMaster ? `/api/master-records/${editingMaster.id}` : '/api/master-records';
-      const method = editingMaster ? 'PUT' : 'POST';
-
-      const res = await fetch(url, {
-        method,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(masterForm)
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to save master record');
-
-      showNotification('success', editingMaster ? 'Fleet record updated.' : 'New fleet record added.');
+      const payload = { ...masterForm, updated_at: new Date().toISOString() };
+      if (editingMaster) {
+        await updateDoc(doc(db, 'master_records', editingMaster.id), payload);
+        await addDoc(collection(db, 'audit_logs'), {
+          entity_type: 'master_records',
+          action: 'UPDATE',
+          new_values: `Updated master record for ${payload.driver_name}`,
+          created_at: new Date().toISOString()
+        });
+        showNotification('success', 'Fleet record updated.');
+      } else {
+        await addDoc(collection(db, 'master_records'), { ...payload, created_at: new Date().toISOString() });
+        await addDoc(collection(db, 'audit_logs'), {
+          entity_type: 'master_records',
+          action: 'CREATE',
+          new_values: `Created master record for ${payload.driver_name}`,
+          created_at: new Date().toISOString()
+        });
+        showNotification('success', 'New fleet record added.');
+      }
       setShowMasterModal(false);
       setEditingMaster(null);
       fetchData();
@@ -276,18 +551,77 @@ export default function App() {
   };
 
   // Quick Status Update
-  const handleUpdateStatus = async (tripId: number, newStatus: string) => {
+  const handleUpdateStatus = async (tripId: string, newStatus: string) => {
     try {
-      const res = await fetch(`/api/trips/${tripId}/status`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ delivery_status: newStatus })
+      const tDoc = trips.find((t: any) => t.id === tripId);
+      if (!tDoc) return;
+      const masterRecord = masterRecords.find((m: any) => String(m.id) === String(tDoc.master_record_id));
+      const calc = calculateTripValues({ ...tDoc, delivery_status: newStatus }, masterRecord);
+
+      await updateDoc(doc(db, 'trips', tripId), {
+        delivery_status: newStatus,
+        delivery_completed_date: newStatus === 'Delivered' ? new Date().toISOString().split('T')[0] : tDoc.delivery_completed_date,
+        trips: calc.trips,
+        total_payable: calc.total_payable,
+        commission: calc.commission,
+        updated_at: new Date().toISOString()
       });
-      if (!res.ok) throw new Error('Failed to update status');
+
+      await addDoc(collection(db, 'audit_logs'), {
+        entity_type: 'trips',
+        action: 'STATUS_UPDATE',
+        new_values: `Updated trip ${tDoc.trip_id} status to ${newStatus}`,
+        created_at: new Date().toISOString()
+      });
+
       showNotification('success', `Trip status updated to ${newStatus}`);
       fetchData();
     } catch (err: any) {
       showNotification('error', err.message);
+    }
+  };
+
+  // Delete item handler
+  const handleDeleteItem = async () => {
+    if (!deletingItem) return;
+    try {
+      if (deletingItem.type === 'trip') {
+        await deleteDoc(doc(db, 'trips', String(deletingItem.id)));
+      } else {
+        await deleteDoc(doc(db, 'master_records', String(deletingItem.id)));
+      }
+      await addDoc(collection(db, 'audit_logs'), {
+        entity_type: deletingItem.type === 'trip' ? 'trips' : 'master_records',
+        action: 'DELETE',
+        new_values: `Deleted ${deletingItem.type} ${deletingItem.name}`,
+        created_at: new Date().toISOString()
+      });
+      showNotification('success', `${deletingItem.name} deleted successfully.`);
+      setDeletingItem(null);
+      fetchData();
+    } catch (err: any) {
+      showNotification('error', 'Delete failed: ' + err.message);
+    }
+  };
+
+  // Reset all data
+  const handleResetAllData = async () => {
+    try {
+      const tSnap = await getDocs(collection(db, 'trips'));
+      const mSnap = await getDocs(collection(db, 'master_records'));
+      const aSnap = await getDocs(collection(db, 'audit_logs'));
+
+      const batch = writeBatch(db);
+      tSnap.docs.forEach(d => batch.delete(d.ref));
+      mSnap.docs.forEach(d => batch.delete(d.ref));
+      aSnap.docs.forEach(d => batch.delete(d.ref));
+      await batch.commit();
+
+      showNotification('success', 'All system data reset successfully.');
+      setShowResetModal(false);
+      fetchData();
+    } catch (err: any) {
+      showNotification('error', 'Reset failed: ' + err.message);
     }
   };
 
@@ -384,54 +718,34 @@ export default function App() {
       [`Generated On: ${new Date().toISOString().split('T')[0]} | Period: ${startDate} to ${endDate}`],
       []
     ];
-    const ws = XLSX.utils.json_to_sheet([]);
-    XLSX.utils.sheet_add_aoa(ws, headerInfo, { origin: 'A1' });
-    XLSX.utils.sheet_add_json(ws, cleanedData, { origin: 'A5', skipHeader: false });
 
-    // Apply header background color style
-    const range = XLSX.utils.decode_range(ws['!ref'] || 'A1:E10');
+    const worksheet = XLSX.utils.json_to_sheet([]);
+    XLSX.utils.sheet_add_aoa(worksheet, headerInfo, { origin: 'A1' });
+    XLSX.utils.sheet_add_json(worksheet, cleanedData, { origin: 'A5', skipHeader: false });
+
+    const headerStyle = {
+      fill: { fgColor: { rgb: "142D4E" } },
+      font: { name: "Arial", sz: 10, bold: true, color: { rgb: "FFFFFF" } },
+      alignment: { horizontal: "center", vertical: "center" }
+    };
+
+    const range = XLSX.utils.decode_range(worksheet['!ref'] || 'A1:A1');
     for (let C = range.s.c; C <= range.e.c; ++C) {
       const cellAddress = XLSX.utils.encode_cell({ r: 4, c: C });
-      if (ws[cellAddress]) {
-        ws[cellAddress].s = {
-          fill: { fgColor: { rgb: "142D4E" } },
-          font: { bold: true, color: { rgb: "FFFFFF" }, name: "Calibri", sz: 11 },
-          alignment: { horizontal: "center", vertical: "center" }
-        };
-      }
+      if (!worksheet[cellAddress]) continue;
+      worksheet[cellAddress].s = headerStyle;
     }
 
-    ws['!cols'] = [{ wch: 18 }, { wch: 22 }, { wch: 20 }, { wch: 20 }, { wch: 18 }, { wch: 18 }, { wch: 22 }, { wch: 20 }, { wch: 15 }, { wch: 18 }];
-    ws['!freeze'] = { xSplit: 0, ySplit: 5 };
-
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, sheetName);
-    XLSX.writeFile(wb, `${filename}_${new Date().toISOString().split('T')[0]}.xlsx`);
-    showNotification('success', `Exported professional styled ${filename} Excel sheet successfully.`);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, workbook, sheetName || 'Report');
+    XLSX.writeFile(workbook, `${filename}_report.xlsx`);
+    showNotification('success', 'Excel report downloaded successfully.');
   };
 
-  // Render Status Badge
-  const renderStatusBadge = (status: string) => {
-    switch (status) {
-      case 'Delivered':
-        return <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 flex items-center gap-1 w-fit"><CheckCircle size={12} /> Delivered</span>;
-      case 'Dispatched to Offloading':
-        return <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-100 text-blue-800 flex items-center gap-1 w-fit"><Truck size={12} /> Dispatched</span>;
-      case 'Loaded':
-        return <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 flex items-center gap-1 w-fit"><Clock size={12} /> Loaded</span>;
-      case 'Pending Loading':
-        return <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 flex items-center gap-1 w-fit"><AlertCircle size={12} /> Pending Loading</span>;
-      case 'Cancelled':
-        return <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-100 text-rose-800 flex items-center gap-1 w-fit"><XCircle size={12} /> Cancelled</span>;
-      default:
-        return <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-800">{status}</span>;
-    }
-  };
-
+  // Landing Page View
   if (currentView === 'landing') {
     return (
       <div className="min-h-screen bg-[#070D1D] text-slate-100 font-sans selection:bg-blue-600 selection:text-white relative overflow-hidden">
-        {/* Background ambient lighting */}
         <div className="absolute top-0 left-1/4 w-96 h-96 bg-blue-600/20 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-cyan-600/15 rounded-full blur-3xl pointer-events-none" />
 
@@ -448,7 +762,7 @@ export default function App() {
                   </div>
                   <div>
                     <h3 className="text-lg font-bold text-white">Staff Portal Login</h3>
-                    <p className="text-xs text-slate-400">Secure Access for Fleet & Operations Team</p>
+                    <p className="text-xs text-slate-400">Secure Access via Firebase Authentication</p>
                   </div>
                 </div>
                 <button
@@ -461,11 +775,16 @@ export default function App() {
 
               {showForgotPassword ? (
                 <form
-                  onSubmit={(e) => {
+                  onSubmit={async (e) => {
                     e.preventDefault();
-                    showNotification('success', `Password reset instructions sent to ${recoveryEmail || 'staff email'}.`);
-                    setShowForgotPassword(false);
-                    setRecoveryEmail('');
+                    try {
+                      await sendPasswordResetEmail(auth, recoveryEmail);
+                      showNotification('success', `Password reset instructions sent to ${recoveryEmail}.`);
+                      setShowForgotPassword(false);
+                      setRecoveryEmail('');
+                    } catch (err: any) {
+                      showNotification('error', err.message);
+                    }
                   }}
                   className="space-y-4"
                 >
@@ -478,11 +797,11 @@ export default function App() {
                     <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">Registered Staff Email</label>
                     <input
                       type="email"
-                      value={recoveryEmail}
+                      value={recoveryEmail || ''}
                       onChange={e => setRecoveryEmail(e.target.value)}
                       required
                       className="w-full bg-[#111C3A] border border-slate-700 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-blue-500 font-medium"
-                      placeholder="e.g. admin@transmax.com"
+                      placeholder="e.g. admin@transport.com"
                     />
                   </div>
 
@@ -504,19 +823,25 @@ export default function App() {
                 </form>
               ) : (
                 <form
-                  onSubmit={(e) => {
+                  onSubmit={async (e) => {
                     e.preventDefault();
-                    setCurrentView('app');
-                    setShowLoginModal(false);
-                    showNotification('success', 'Logged in successfully to Staff Portal.');
+                    try {
+                      await signInWithEmailAndPassword(auth, loginEmail, loginPassword);
+                      setCurrentView('app');
+                      setShowLoginModal(false);
+                      showNotification('success', 'Logged in successfully to Staff Portal.');
+                    } catch (err: any) {
+                      showNotification('error', 'Login failed: ' + err.message);
+                    }
                   }}
                   className="space-y-4"
                 >
                   <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">Staff Email or ID</label>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">Staff Email</label>
                     <input
-                      type="text"
-                      defaultValue="admin@transmax.com"
+                      type="email"
+                      value={loginEmail || ''}
+                      onChange={e => setLoginEmail(e.target.value)}
                       required
                       className="w-full bg-[#111C3A] border border-slate-700 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-blue-500 font-medium"
                       placeholder="Enter staff email..."
@@ -524,18 +849,19 @@ export default function App() {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">Secure PIN / Password</label>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">Password</label>
                     <input
                       type="password"
-                      defaultValue="••••••••"
+                      value={loginPassword || ''}
+                      onChange={e => setLoginPassword(e.target.value)}
                       required
                       className="w-full bg-[#111C3A] border border-slate-700 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-blue-500 font-medium"
-                      placeholder="Enter secure PIN..."
+                      placeholder="Enter password..."
                     />
                   </div>
 
                   <div className="flex items-center justify-between text-xs pt-1">
-                    <span className="text-slate-500">Need access? Contact admin.</span>
+                    <span className="text-slate-500">Default: admin@transport.com</span>
                     <button
                       type="button"
                       onClick={() => setShowForgotPassword(true)}
@@ -558,7 +884,7 @@ export default function App() {
               )}
 
               <div className="mt-6 pt-6 border-t border-slate-800 text-center">
-                <p className="text-[11px] text-slate-500">Protected by 256-Bit SSL Enterprise Security & Role Access Control</p>
+                <p className="text-[11px] text-slate-500">Secured with Firebase Auth & Firestore Rules</p>
               </div>
             </div>
           </div>
@@ -597,7 +923,7 @@ export default function App() {
         <section className="max-w-7xl mx-auto px-6 pt-20 pb-28 text-center relative z-10">
           <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-blue-500/10 border border-blue-500/30 text-cyan-400 text-xs font-semibold mb-8 animate-pulse">
             <span className="w-2 h-2 rounded-full bg-cyan-400 animate-ping" />
-            Enterprise Edition v10 — Live Freight & Fleet Telemetry Active
+            Enterprise Edition v10 — Live Firebase Firestore Telemetry Active
           </div>
 
           <h1 className="text-4xl sm:text-6xl lg:text-7xl font-black tracking-tight max-w-5xl mx-auto leading-[1.1] mb-8">
@@ -626,153 +952,73 @@ export default function App() {
             {[
               { label: 'On-Time Delivery Rate', value: '99.98%', desc: 'Real-time GPS monitored' },
               { label: 'Active Fleet Units', value: '450+', desc: 'Flatbeds & Heavy Trucks' },
-              { label: 'Tracked Financial Volume', value: '45.8M SAR', desc: 'Secure Ledger Reconciliation' },
+              { label: 'Tracked Financial Volume', value: '45.8M SAR', desc: 'Secure Firebase Ledger' },
               { label: 'Daily Cargo Handled', value: '18,500+', desc: 'Industrial Steel & Pipes' },
             ].map((stat, idx) => (
-              <div key={idx} className="bg-[#0B132B]/80 backdrop-blur-xl border border-blue-500/20 p-6 rounded-2xl shadow-xl relative group hover:border-blue-500/50 transition-all">
-                <div className="absolute top-0 right-0 w-24 h-24 bg-blue-500/5 rounded-full blur-2xl group-hover:bg-blue-500/10 transition-all" />
-                <p className="text-xs font-semibold text-cyan-400 uppercase tracking-widest">{stat.label}</p>
-                <h3 className="text-3xl font-black text-white mt-2 mb-1">{stat.value}</h3>
+              <div key={idx} className="bg-[#111C3A]/60 border border-slate-800 p-6 rounded-2xl backdrop-blur-md shadow-xl hover:border-blue-500/40 transition-all">
+                <p className="text-3xl font-black text-white mb-1">{stat.value}</p>
+                <p className="text-sm font-bold text-cyan-400 mb-2">{stat.label}</p>
                 <p className="text-xs text-slate-400">{stat.desc}</p>
               </div>
             ))}
           </div>
         </section>
-
-        {/* Core Capabilities */}
-        <section id="features" className="max-w-7xl mx-auto px-6 pb-28 relative z-10">
-          <div className="text-center max-w-3xl mx-auto mb-16">
-            <h2 className="text-xs font-bold text-cyan-400 uppercase tracking-widest mb-3">Enterprise Architecture</h2>
-            <h3 className="text-3xl sm:text-4xl font-extrabold text-white">Engineered for Maximum Operational Velocity</h3>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-            {[
-              {
-                icon: ClipboardList,
-                title: '26-Column Delivery Register',
-                desc: 'Comprehensive spreadsheet-grade tracking covering loading ports, offloading yards, manual rates, waiting detention charges, and live trip states.'
-              },
-              {
-                icon: DollarSign,
-                title: 'Financial & Supplier Payouts',
-                desc: 'Automated calculation of contractor rates, driver commissions, supplier dues, and export-ready professional PDF and Excel financial reports.'
-              },
-              {
-                icon: BarChart3,
-                title: 'Executive Intelligence & Charts',
-                desc: 'Real-time analytics breaking down trips by truck, completed payables, driver efficiency metrics, and multi-tier contractor performance.'
-              },
-            ].map((feat, idx) => {
-              const Icon = feat.icon;
-              return (
-                <div key={idx} className="bg-[#0B132B] border border-slate-800 p-8 rounded-3xl hover:border-blue-500/40 transition-all group shadow-xl relative">
-                  <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-blue-600/20 to-cyan-400/20 border border-blue-500/30 flex items-center justify-center text-cyan-400 mb-6 group-hover:scale-110 transition-transform">
-                    <Icon size={28} />
-                  </div>
-                  <h4 className="text-lg font-bold text-white mb-3">{feat.title}</h4>
-                  <p className="text-sm text-slate-400 leading-relaxed">{feat.desc}</p>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Footer */}
-        <footer className="border-t border-slate-800 py-12 text-center text-xs text-slate-500 relative z-10">
-          <p>© {new Date().getFullYear()} TRANSMAX ENTERPRISE LOGISTICS SYSTEM. All rights reserved. Secured by Enterprise Cloud Architecture.</p>
-        </footer>
       </div>
     );
   }
 
   return (
-    <div className="flex h-screen bg-[#F4F7FB] text-[#1D2939] overflow-hidden font-sans">
+    <div className="flex h-screen bg-[#F4F7FB] text-slate-800 font-sans overflow-hidden">
       {/* Toast Notification */}
       {notification && (
-        <div className={`fixed top-4 right-4 z-50 px-4 py-3 rounded-xl shadow-lg border flex items-center gap-2 text-sm font-medium transition-all animate-bounce ${notification.type === 'success' ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-rose-50 border-rose-200 text-rose-900'}`}>
-          {notification.type === 'success' ? <CheckCircle size={18} className="text-emerald-600" /> : <AlertCircle size={18} className="text-rose-600" />}
-          {notification.message}
+        <div className={`fixed bottom-6 right-6 z-50 px-6 py-3 rounded-2xl shadow-2xl text-white text-xs font-bold flex items-center gap-3 animate-bounce ${notification.type === 'success' ? 'bg-[#16865C]' : 'bg-rose-600'}`}>
+          {notification.type === 'success' ? <CheckCircle size={18} /> : <AlertCircle size={18} />}
+          <span>{notification.message}</span>
         </div>
       )}
 
       {/* Delete Confirmation Modal */}
       {deletingItem && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 text-center">
-            <div className="w-12 h-12 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center mx-auto mb-4">
-              <Trash2 size={24} />
-            </div>
-            <h3 className="text-lg font-bold text-[#142D4E] mb-2">Confirm Deletion</h3>
-            <p className="text-xs text-slate-500 mb-6">
-              Are you sure you want to delete <span className="font-semibold text-slate-700">{deletingItem.name}</span>? This action cannot be undone and will update related financial reports.
-            </p>
-            <div className="flex justify-center gap-3">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-6 space-y-4">
+            <h3 className="font-bold text-lg text-rose-900">Delete {deletingItem.type === 'trip' ? 'Trip' : 'Master Fleet Record'}</h3>
+            <p className="text-xs text-slate-600">Are you sure you want to delete <span className="font-bold">{deletingItem.name}</span>? This action cannot be undone.</p>
+            <div className="flex items-center justify-end gap-3 pt-2">
               <button
                 onClick={() => setDeletingItem(null)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700"
+                className="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-100 text-slate-700"
               >
                 Cancel
               </button>
               <button
-                onClick={async () => {
-                  try {
-                    const url = deletingItem.type === 'trip' ? `/api/trips/${deletingItem.id}` : `/api/master-records/${deletingItem.id}`;
-                    const res = await fetch(url, { method: 'DELETE' });
-                    const data = await res.json();
-                    if (!res.ok) throw new Error(data.error || 'Failed to delete record');
-                    showNotification('success', 'Record deleted successfully.');
-                    setDeletingItem(null);
-                    fetchData();
-                  } catch (err: any) {
-                    showNotification('error', err.message);
-                    setDeletingItem(null);
-                  }
-                }}
-                className="px-5 py-2 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white shadow"
+                onClick={handleDeleteItem}
+                className="px-4 py-2 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white"
               >
-                Confirm Delete
+                Delete
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Reset / Delete All Confirmation Modal */}
+      {/* Reset All Data Confirmation Modal */}
       {showResetModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 text-center">
-            <div className="w-12 h-12 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center mx-auto mb-4">
-              <Trash2 size={24} />
-            </div>
-            <h3 className="text-lg font-bold text-[#142D4E] mb-2">Delete All Application Data?</h3>
-            <p className="text-xs text-slate-500 mb-6">
-              This will permanently delete all trips, fleet master records, and activity logs from the application and database. This action cannot be undone.
-            </p>
-            <div className="flex justify-center gap-3">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-4">
+            <h3 className="font-bold text-lg text-rose-900">Danger Zone: Reset All Data</h3>
+            <p className="text-xs text-slate-600">This will permanently delete all trips, master fleet records, and audit logs from Firestore. This action is irreversible.</p>
+            <div className="flex items-center justify-end gap-3 pt-2">
               <button
                 onClick={() => setShowResetModal(false)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700"
+                className="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-100 text-slate-700"
               >
                 Cancel
               </button>
               <button
-                onClick={async () => {
-                  try {
-                    const res = await fetch('/api/reset-all-data', { method: 'DELETE' });
-                    const data = await res.json();
-                    if (!res.ok) throw new Error(data.error || 'Failed to reset data');
-                    showNotification('success', 'All application data has been successfully deleted and reset.');
-                    setShowResetModal(false);
-                    fetchData();
-                  } catch (err: any) {
-                    showNotification('error', err.message);
-                    setShowResetModal(false);
-                  }
-                }}
-                className="px-5 py-2 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white shadow"
+                onClick={handleResetAllData}
+                className="px-4 py-2 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white"
               >
-                Yes, Delete All Data
+                Permanently Delete All Data
               </button>
             </div>
           </div>
@@ -812,7 +1058,7 @@ export default function App() {
 
             <div id="print-preview-content" className="flex-1 overflow-y-auto p-8 space-y-6 bg-white">
               <div className="text-center border-b border-slate-200 pb-4">
-                <h1 className="text-xl font-bold text-[#142D4E]">{settings.company_name || 'TRANSPORTATION MANAGEMENT SYSTEM'}</h1>
+                <h1 className="text-xl font-bold text-[#142D4E]">{settings.company_name || 'AL-NAQIL LOGISTICS & TRANSPORT'}</h1>
                 <h2 className="text-sm font-semibold text-[#2476C7] mt-1 uppercase">{printPreview.title}</h2>
                 <p className="text-xs text-slate-500 mt-1">Period: {startDate} to {endDate} | Generated On: {new Date().toISOString().split('T')[0]}</p>
               </div>
@@ -920,15 +1166,21 @@ export default function App() {
 
           <div className="flex items-center gap-4">
             <button
-              onClick={() => {
-                setCurrentView('landing');
-                showNotification('success', 'Logged out successfully.');
+              onClick={async () => {
+                try {
+                  await signOut(auth);
+                  setCurrentView('landing');
+                  showNotification('success', 'Logged out successfully.');
+                } catch (err: any) {
+                  showNotification('error', err.message);
+                }
               }}
               className="text-xs font-semibold text-rose-700 hover:text-rose-900 bg-rose-50 hover:bg-rose-100 px-3 py-1.5 rounded-xl border border-rose-200 transition-all flex items-center gap-1.5"
             >
               <LogOut size={14} />
               <span>Logout</span>
             </button>
+
             <button
               onClick={() => setCurrentView('landing')}
               className="text-xs font-semibold text-blue-700 hover:text-blue-900 bg-blue-50 hover:bg-blue-100 px-3 py-1.5 rounded-xl border border-blue-200 transition-all flex items-center gap-1.5"
@@ -941,14 +1193,14 @@ export default function App() {
               <span className="font-semibold text-slate-600">Period:</span>
               <input
                 type="date"
-                value={startDate}
+                value={startDate || ''}
                 onChange={e => setStartDate(e.target.value)}
                 className="bg-transparent font-medium focus:outline-none"
               />
               <span className="text-slate-400">to</span>
               <input
                 type="date"
-                value={endDate}
+                value={endDate || ''}
                 onChange={e => setEndDate(e.target.value)}
                 className="bg-transparent font-medium focus:outline-none"
               />
@@ -983,39 +1235,37 @@ export default function App() {
               {/* KPIs */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
                 {[
-                  { label: 'Total Trips', value: dashboardData.kpis?.totalTrips || 0, icon: ClipboardList, color: 'border-blue-500 bg-blue-50/50 text-blue-900' },
-                  { label: 'Completed Deliveries', value: dashboardData.kpis?.completedDeliveries || 0, icon: CheckCircle, color: 'border-emerald-500 bg-emerald-50/50 text-emerald-900' },
-                  { label: 'Payable to Suppliers', value: `${(dashboardData.kpis?.payableToSuppliers || 0).toLocaleString()} SAR`, icon: DollarSign, color: 'border-indigo-500 bg-indigo-50/50 text-indigo-900' },
-                  { label: 'Pending / In-Progress', value: dashboardData.kpis?.pendingTrips || 0, icon: Clock, color: 'border-amber-500 bg-amber-50/50 text-amber-900' },
-                  { label: 'Commission Payable', value: `${(dashboardData.kpis?.commissionPayable || 0).toLocaleString()} SAR`, icon: Award, color: 'border-purple-500 bg-purple-50/50 text-purple-900' },
+                  { label: 'Total Trips', value: dashboardData.kpis?.totalTrips || 0, color: 'text-blue-600', bg: 'bg-blue-50', icon: ClipboardList },
+                  { label: 'Completed Deliveries', value: dashboardData.kpis?.completedDeliveries || 0, color: 'text-emerald-600', bg: 'bg-emerald-50', icon: CheckCircle },
+                  { label: 'Payable to Suppliers', value: `${(dashboardData.kpis?.payableToSuppliers || 0).toLocaleString()} SAR`, color: 'text-indigo-600', bg: 'bg-indigo-50', icon: DollarSign },
+                  { label: 'Pending Trips', value: dashboardData.kpis?.pendingTrips || 0, color: 'text-amber-600', bg: 'bg-amber-50', icon: Clock },
+                  { label: 'Commission Payable', value: `${(dashboardData.kpis?.commissionPayable || 0).toLocaleString()} SAR`, color: 'text-purple-600', bg: 'bg-purple-50', icon: Award },
                 ].map((kpi, idx) => {
                   const Icon = kpi.icon;
                   return (
-                    <div key={idx} className={`bg-white p-5 rounded-2xl shadow-sm border-l-4 ${kpi.color.split(' ')[0]} border border-slate-100 flex items-center justify-between`}>
+                    <div key={idx} className="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between">
                       <div>
-                        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">{kpi.label}</p>
-                        <h3 className="text-2xl font-black mt-1 text-[#142D4E]">{kpi.value}</h3>
+                        <p className="text-xs font-semibold text-slate-500 mb-1">{kpi.label}</p>
+                        <h4 className={`text-xl font-black ${kpi.color}`}>{kpi.value}</h4>
                       </div>
-                      <div className={`p-3 rounded-xl ${kpi.color.split(' ')[1]}`}>
-                        <Icon size={24} className="text-[#2476C7]" />
+                      <div className={`p-3 rounded-xl ${kpi.bg} ${kpi.color}`}>
+                        <Icon size={22} />
                       </div>
                     </div>
                   );
                 })}
               </div>
 
-              {/* Charts Section */}
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              {/* Charts Grid */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
-                  <h3 className="text-base font-bold text-[#142D4E] mb-4 flex items-center gap-2">
-                    <BarChart3 size={18} className="text-[#2476C7]" /> Trips by Truck
-                  </h3>
-                  <div className="h-64">
+                  <h3 className="text-base font-bold text-[#142D4E] mb-4">Trips by Vehicle / Truck</h3>
+                  <div className="h-72">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart data={dashboardData.charts?.tripsByTruck || []}>
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
-                        <XAxis dataKey="truck" tick={{ fontSize: 11 }} />
-                        <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                        <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
+                        <XAxis dataKey="vehicle_number" stroke="#64748b" fontSize={11} />
+                        <YAxis stroke="#64748b" fontSize={11} />
                         <Tooltip />
                         <Bar dataKey="trips" fill="#2476C7" radius={[6, 6, 0, 0]} />
                       </BarChart>
@@ -1024,77 +1274,18 @@ export default function App() {
                 </div>
 
                 <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
-                  <h3 className="text-base font-bold text-[#142D4E] mb-4 flex items-center gap-2">
-                    <DollarSign size={18} className="text-[#16865C]" /> Completed Payable by Truck (SAR)
-                  </h3>
-                  <div className="h-64">
+                  <h3 className="text-base font-bold text-[#142D4E] mb-4">Payable Amount by Vehicle (SAR)</h3>
+                  <div className="h-72">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart data={dashboardData.charts?.completedPayableByTruck || []}>
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
-                        <XAxis dataKey="truck" tick={{ fontSize: 11 }} />
-                        <YAxis tick={{ fontSize: 11 }} />
+                        <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
+                        <XAxis dataKey="vehicle_number" stroke="#64748b" fontSize={11} />
+                        <YAxis stroke="#64748b" fontSize={11} />
                         <Tooltip />
-                        <Bar dataKey="payable" fill="#16865C" radius={[6, 6, 0, 0]} />
+                        <Bar dataKey="total_payable" fill="#16865C" radius={[6, 6, 0, 0]} />
                       </BarChart>
                     </ResponsiveContainer>
                   </div>
-                </div>
-
-                <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
-                  <h3 className="text-base font-bold text-[#142D4E] mb-4 flex items-center gap-2">
-                    <Users size={18} className="text-[#E8A23A]" /> Trips by Driver
-                  </h3>
-                  <div className="h-64">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={dashboardData.charts?.tripsByDriver || []}>
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
-                        <XAxis dataKey="driver" tick={{ fontSize: 11 }} />
-                        <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                        <Tooltip />
-                        <Bar dataKey="trips" fill="#E8A23A" radius={[6, 6, 0, 0]} />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
-                </div>
-              </div>
-
-              {/* Supplier Breakdown Table */}
-              <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
-                <div className="p-5 border-b border-slate-100 flex items-center justify-between">
-                  <h3 className="font-bold text-lg text-[#142D4E]">Supplier & Fleet Breakdown</h3>
-                  <button onClick={() => exportToExcel(dashboardData.supplierBreakdown, 'supplier_breakdown', 'Summary')} className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1.5 rounded-xl text-xs font-semibold">
-                    <Download size={14} /> Export Excel
-                  </button>
-                </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-sm">
-                    <thead>
-                      <tr className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200 text-xs">
-                        <th className="p-3.5">Supplier / Contractor</th>
-                        <th className="p-3.5">Driver Name</th>
-                        <th className="p-3.5">Vehicle Number</th>
-                        <th className="p-3.5 text-center">Completed Trips</th>
-                        <th className="p-3.5 text-center">Pipes Delivered</th>
-                        <th className="p-3.5 text-right">Payable (SAR)</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {dashboardData.supplierBreakdown?.length === 0 ? (
-                        <tr><td colSpan={6} className="text-center py-6 text-slate-400">No records found for this period.</td></tr>
-                      ) : (
-                        dashboardData.supplierBreakdown?.map((row: any, i: number) => (
-                          <tr key={i} className="hover:bg-slate-50">
-                            <td className="p-3.5 font-semibold text-[#142D4E]">{row.supplier}</td>
-                            <td className="p-3.5">{row.driver_name}</td>
-                            <td className="p-3.5 font-mono text-xs">{row.vehicle_number}</td>
-                            <td className="p-3.5 text-center font-bold">{row.completed_trips}</td>
-                            <td className="p-3.5 text-center">{row.pipes_delivered}</td>
-                            <td className="p-3.5 text-right font-bold text-emerald-700">{(row.payable || 0).toLocaleString()} SAR</td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
                 </div>
               </div>
             </div>
@@ -1104,137 +1295,90 @@ export default function App() {
           {activeTab === 'register' && (
             <div className="space-y-4">
               <div className="flex items-center justify-between bg-white p-4 rounded-2xl shadow-sm border border-slate-100">
+                <h3 className="font-bold text-lg text-[#142D4E]">Delivery Register & Trip Management</h3>
                 <div className="flex items-center gap-3">
-                  <span className="font-bold text-slate-700">Delivery Register (26 Columns)</span>
-                  <span className="bg-blue-100 text-blue-800 text-xs font-semibold px-2.5 py-0.5 rounded-full">{trips.length} Trips</span>
-                </div>
-                <div className="flex items-center gap-3">
-                  <button onClick={() => { setEditingTrip(null); setShowTripModal(true); }} className="flex items-center gap-2 bg-[#142D4E] hover:bg-[#142D4E]/90 text-white px-4 py-2 rounded-xl text-xs font-semibold shadow">
-                    <PlusCircle size={16} /> Add New Trip
-                  </button>
                   <button onClick={() => exportToExcel(trips, 'delivery_register', 'Trips')} className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl text-xs font-semibold">
                     <Download size={16} /> Export Excel
                   </button>
                   <button onClick={() => setPrintPreview({ title: 'Delivery Register Report', data: trips, type: 'trips' })} className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl text-xs font-semibold">
                     <Printer size={16} /> Print Report
                   </button>
+                  <button onClick={() => { setEditingTrip(null); setShowTripModal(true); }} className="flex items-center gap-2 bg-[#142D4E] hover:bg-[#142D4E]/90 text-white px-4 py-2 rounded-xl text-xs font-semibold shadow">
+                    <PlusCircle size={16} /> Add New Trip
+                  </button>
                 </div>
               </div>
 
-              {/* Spreadsheet Table */}
               <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
-                <div className="overflow-x-auto max-h-[70vh]">
-                  <table className="w-full text-left border-collapse text-xs whitespace-nowrap">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
                     <thead>
-                      <tr className="bg-[#142D4E] text-white font-semibold sticky top-0 z-10">
-                        <th className="p-3 border-r border-[#2476C7]">Trip ID</th>
-                        <th className="p-3 border-r border-[#2476C7]">Driver / Vehicle Select</th>
-                        <th className="p-3 border-r border-[#2476C7]">Driver Name</th>
-                        <th className="p-3 border-r border-[#2476C7]">Driver Contact</th>
-                        <th className="p-3 border-r border-[#2476C7]">Vehicle No</th>
-                        <th className="p-3 border-r border-[#2476C7]">Trailer Type</th>
-                        <th className="p-3 border-r border-[#2476C7]">Supplier / Contractor</th>
-                        <th className="p-3 border-r border-[#2476C7]">Description</th>
-                        <th className="p-3 border-r border-[#2476C7]">Pipes Loaded</th>
-                        <th className="p-3 border-r border-[#2476C7]">Loading Site</th>
-                        <th className="p-3 border-r border-[#2476C7]">Loading Date</th>
-                        <th className="p-3 border-r border-[#2476C7]">Loading Time</th>
-                        <th className="p-3 border-r border-[#2476C7]">Offloading Site</th>
-                        <th className="p-3 border-r border-[#2476C7]">Unloading Date</th>
-                        <th className="p-3 border-r border-[#2476C7]">Unloading Time</th>
-                        <th className="p-3 border-r border-[#2476C7]">Manual Rate</th>
-                        <th className="p-3 border-r border-[#2476C7]">Trip Rate Applied</th>
-                        <th className="p-3 border-r border-[#2476C7]">Waiting Charges Appl.</th>
-                        <th className="p-3 border-r border-[#2476C7]">Waiting Charges</th>
-                        <th className="p-3 border-r border-[#2476C7]">Status</th>
-                        <th className="p-3 border-r border-[#2476C7]">Completed Date</th>
-                        <th className="p-3 border-r border-[#2476C7]">Trips</th>
-                        <th className="p-3 border-r border-[#2476C7]">Total Payable</th>
-                        <th className="p-3 border-r border-[#2476C7]">Arranged By</th>
-                        <th className="p-3 border-r border-[#2476C7]">Commission</th>
-                        <th className="p-3">Remarks & Actions</th>
+                      <tr className="bg-[#142D4E] text-white font-semibold">
+                        <th className="p-3">Trip ID</th>
+                        <th className="p-3">Driver & Vehicle</th>
+                        <th className="p-3">Cargo Description</th>
+                        <th className="p-3 text-center">Pipes</th>
+                        <th className="p-3">Loading Route</th>
+                        <th className="p-3">Unloading Route</th>
+                        <th className="p-3">Status</th>
+                        <th className="p-3 text-right">Payable (SAR)</th>
+                        <th className="p-3">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {trips.length === 0 ? (
-                        <tr><td colSpan={26} className="text-center py-8 text-slate-400">No trips recorded yet. Click 'Add New Trip' to start.</td></tr>
-                      ) : (
-                        trips.map((t: any) => (
-                          <tr key={t.id} className="hover:bg-slate-50 transition-colors">
-                            <td className="p-3 font-bold text-[#2476C7] border-r border-slate-100">{t.trip_id}</td>
-                            <td className="p-3 border-r border-slate-100">{t.select_driver_or_vehicle}</td>
-                            <td className="p-3 font-semibold border-r border-slate-100">{t.driver_name}</td>
-                            <td className="p-3 border-r border-slate-100">{t.driver_contact_number}</td>
-                            <td className="p-3 font-mono border-r border-slate-100">{t.vehicle_number}</td>
-                            <td className="p-3 border-r border-slate-100">{t.trailer_type}</td>
-                            <td className="p-3 border-r border-slate-100">{t.supplier_contractor}</td>
-                            <td className="p-3 border-r border-slate-100">{t.description}</td>
-                            <td className="p-3 text-center border-r border-slate-100">{t.number_of_pipes_loaded}</td>
-                            <td className="p-3 border-r border-slate-100">{t.loading_site}</td>
-                            <td className="p-3 border-r border-slate-100">{t.loading_date}</td>
-                            <td className="p-3 border-r border-slate-100">{t.loading_time}</td>
-                            <td className="p-3 border-r border-slate-100">{t.offloading_site}</td>
-                            <td className="p-3 border-r border-slate-100">{t.unloading_date}</td>
-                            <td className="p-3 border-r border-slate-100">{t.unloading_time}</td>
-                            <td className="p-3 border-r border-slate-100">{t.manual_rate ? `${t.manual_rate} SAR` : '-'}</td>
-                            <td className="p-3 font-semibold border-r border-slate-100">{t.trip_rate_applied} SAR</td>
-                            <td className="p-3 border-r border-slate-100">
-                              <span className={`px-2 py-0.5 rounded text-[10px] font-semibold ${t.waiting_charges_applicable === 'Applicable' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>
-                                {t.waiting_charges_applicable}
-                              </span>
-                            </td>
-                            <td className="p-3 border-r border-slate-100">{t.waiting_detention_charges} SAR</td>
-                            <td className="p-3 border-r border-slate-100">
-                              <select
-                                value={t.delivery_status}
-                                onChange={e => handleUpdateStatus(t.id, e.target.value)}
-                                className="bg-slate-50 border border-slate-200 rounded px-2 py-1 text-xs font-medium focus:outline-none"
-                              >
-                                <option value="Pending Loading">Pending Loading</option>
-                                <option value="Loaded">Loaded</option>
-                                <option value="Dispatched to Offloading">Dispatched</option>
-                                <option value="Delivered">Delivered</option>
-                                <option value="Cancelled">Cancelled</option>
-                              </select>
-                            </td>
-                            <td className="p-3 border-r border-slate-100">{t.delivery_completed_date || '-'}</td>
-                            <td className="p-3 text-center font-bold border-r border-slate-100">{t.trips}</td>
-                            <td className="p-3 font-bold text-emerald-700 border-r border-slate-100">{(t.total_payable || 0).toLocaleString()} SAR</td>
-                            <td className="p-3 border-r border-slate-100">{t.driver_vehicle_arranged_by}</td>
-                            <td className="p-3 font-semibold text-purple-700 border-r border-slate-100">{(t.commission || 0).toLocaleString()} SAR</td>
-                            <td className="p-3 flex items-center gap-2">
-                              <span className="truncate max-w-[100px]" title={t.remarks}>{t.remarks || '-'}</span>
-                              <button onClick={() => { 
-                                setEditingTrip(t); 
-                                setTripForm({ 
-                                  ...t, 
-                                  master_record_id: t.master_record_id ?? '',
-                                  manual_rate: t.manual_rate ?? '', 
-                                  delivery_completed_date: t.delivery_completed_date ?? '', 
-                                  remarks: t.remarks ?? '', 
-                                  description: t.description ?? '', 
-                                  loading_site: t.loading_site ?? '', 
-                                  offloading_site: t.offloading_site ?? '', 
-                                  loading_date: t.loading_date ?? '', 
-                                  unloading_date: t.unloading_date ?? '', 
-                                  loading_time: t.loading_time ?? '', 
-                                  unloading_time: t.unloading_time ?? '',
-                                  waiting_charges_applicable: t.waiting_charges_applicable ?? 'Not Applicable',
-                                  waiting_detention_charges: t.waiting_detention_charges ?? 0,
-                                  delivery_status: t.delivery_status ?? 'Pending Loading',
-                                  number_of_pipes_loaded: t.number_of_pipes_loaded ?? 30
-                                }); 
-                                setShowTripModal(true); 
-                              }} className="p-1 hover:bg-slate-200 rounded text-blue-600" title="Edit Trip">
-                                <Edit size={14} />
-                              </button>
-                              <button onClick={() => setDeletingItem({ type: 'trip', id: t.id, name: t.trip_id })} className="p-1 hover:bg-slate-200 rounded text-rose-600" title="Delete Trip">
-                                <Trash2 size={14} />
-                              </button>
-                            </td>
-                          </tr>
-                        ))
-                      )}
+                      {trips.map((t: any) => (
+                        <tr key={t.id} className="hover:bg-slate-50">
+                          <td className="p-3 font-mono font-bold text-[#142D4E]">{t.trip_id}</td>
+                          <td className="p-3 font-semibold">{t.select_driver_or_vehicle}</td>
+                          <td className="p-3">{t.description}</td>
+                          <td className="p-3 text-center font-bold">{t.number_of_pipes_loaded}</td>
+                          <td className="p-3 text-slate-600">{t.loading_site} <br/><span className="text-[10px] text-slate-400">{t.loading_date}</span></td>
+                          <td className="p-3 text-slate-600">{t.offloading_site} <br/><span className="text-[10px] text-slate-400">{t.unloading_date}</span></td>
+                          <td className="p-3">
+                            <select
+                              value={t.delivery_status || 'Pending Loading'}
+                              onChange={e => handleUpdateStatus(t.id, e.target.value)}
+                              className="border border-slate-200 rounded-lg p-1 text-xs font-semibold bg-white"
+                            >
+                              <option value="Pending Loading">Pending Loading</option>
+                              <option value="Loaded">Loaded</option>
+                              <option value="Dispatched to Offloading">Dispatched to Offloading</option>
+                              <option value="Delivered">Delivered</option>
+                              <option value="Cancelled">Cancelled</option>
+                            </select>
+                          </td>
+                          <td className="p-3 text-right font-bold text-emerald-700">{(t.total_payable || 0).toLocaleString()} SAR</td>
+                          <td className="p-3 flex items-center gap-2">
+                            <button onClick={() => { 
+                              setEditingTrip(t); 
+                              setTripForm({ 
+                                ...t, 
+                                master_record_id: t.master_record_id ?? '',
+                                manual_rate: t.manual_rate ?? '', 
+                                delivery_completed_date: t.delivery_completed_date ?? '', 
+                                remarks: t.remarks ?? '', 
+                                description: t.description ?? '', 
+                                loading_site: t.loading_site ?? '', 
+                                offloading_site: t.offloading_site ?? '', 
+                                loading_date: t.loading_date ?? '', 
+                                unloading_date: t.unloading_date ?? '', 
+                                loading_time: t.loading_time ?? '', 
+                                unloading_time: t.unloading_time ?? '',
+                                waiting_charges_applicable: t.waiting_charges_applicable ?? 'Not Applicable',
+                                waiting_detention_charges: t.waiting_detention_charges ?? 0,
+                                delivery_status: t.delivery_status ?? 'Pending Loading',
+                                number_of_pipes_loaded: t.number_of_pipes_loaded ?? 30
+                              }); 
+                              setShowTripModal(true); 
+                            }} className="p-1 hover:bg-slate-200 rounded text-blue-600" title="Edit Trip">
+                              <Edit size={14} />
+                            </button>
+                            <button onClick={() => setDeletingItem({ type: 'trip', id: t.id, name: t.trip_id })} className="p-1 hover:bg-slate-200 rounded text-rose-600" title="Delete Trip">
+                              <Trash2 size={14} />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
                     </tbody>
                   </table>
                 </div>
@@ -1244,18 +1388,16 @@ export default function App() {
 
           {/* ================= 3. ADD / EDIT TRIP MODAL ================= */}
           {showTripModal && (
-            <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-              <div className="bg-white rounded-2xl shadow-2xl max-w-3xl w-full max-h-[90vh] overflow-y-auto p-6">
-                <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-4">
-                  <h3 className="text-lg font-bold text-[#142D4E]">
-                    {editingTrip ? `Edit Trip: ${editingTrip.trip_id}` : 'Add New Trip'}
-                  </h3>
-                  <button onClick={() => setShowTripModal(false)} className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-500">
+            <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+                <div className="p-4 bg-[#142D4E] text-white flex items-center justify-between">
+                  <h3 className="font-bold text-base">{editingTrip ? `Edit Trip: ${editingTrip.trip_id}` : 'Add New Trip'}</h3>
+                  <button onClick={() => setShowTripModal(false)} className="p-1 hover:bg-white/10 rounded-lg text-slate-300">
                     <X size={20} />
                   </button>
                 </div>
 
-                <form onSubmit={handleSaveTrip} className="space-y-4 text-sm">
+                <form onSubmit={handleSaveTrip} className="flex-1 overflow-y-auto p-6 space-y-4 text-xs">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="block text-xs font-semibold text-slate-600 mb-1">Search & Select Driver / Vehicle</label>
@@ -1299,7 +1441,7 @@ export default function App() {
                       <label className="block text-xs font-semibold text-slate-600 mb-1">Cargo Description</label>
                       <input
                         type="text"
-                        value={tripForm.description}
+                        value={tripForm.description || ''}
                         onChange={e => setTripForm({ ...tripForm, description: e.target.value })}
                         className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#2476C7]"
                         placeholder="e.g. Steel Line Pipes 24inch"
@@ -1312,7 +1454,7 @@ export default function App() {
                       <input
                         type="number"
                         min="0"
-                        value={tripForm.number_of_pipes_loaded}
+                        value={tripForm.number_of_pipes_loaded ?? 30}
                         onChange={e => setTripForm({ ...tripForm, number_of_pipes_loaded: Number(e.target.value) })}
                         className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#2476C7]"
                         required
@@ -1323,7 +1465,7 @@ export default function App() {
                       <label className="block text-xs font-semibold text-slate-600 mb-1">Loading Site</label>
                       <input
                         type="text"
-                        value={tripForm.loading_site}
+                        value={tripForm.loading_site || ''}
                         onChange={e => setTripForm({ ...tripForm, loading_site: e.target.value })}
                         className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#2476C7]"
                         required
@@ -1334,7 +1476,7 @@ export default function App() {
                       <label className="block text-xs font-semibold text-slate-600 mb-1">Loading Date</label>
                       <input
                         type="date"
-                        value={tripForm.loading_date}
+                        value={tripForm.loading_date || ''}
                         onChange={e => setTripForm({ ...tripForm, loading_date: e.target.value })}
                         className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#2476C7]"
                         required
@@ -1345,7 +1487,7 @@ export default function App() {
                       <label className="block text-xs font-semibold text-slate-600 mb-1">Loading Time</label>
                       <input
                         type="time"
-                        value={tripForm.loading_time}
+                        value={tripForm.loading_time || ''}
                         onChange={e => setTripForm({ ...tripForm, loading_time: e.target.value })}
                         className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#2476C7]"
                         required
@@ -1356,7 +1498,7 @@ export default function App() {
                       <label className="block text-xs font-semibold text-slate-600 mb-1">Offloading Site</label>
                       <input
                         type="text"
-                        value={tripForm.offloading_site}
+                        value={tripForm.offloading_site || ''}
                         onChange={e => setTripForm({ ...tripForm, offloading_site: e.target.value })}
                         className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#2476C7]"
                         required
@@ -1367,7 +1509,7 @@ export default function App() {
                       <label className="block text-xs font-semibold text-slate-600 mb-1">Unloading Date</label>
                       <input
                         type="date"
-                        value={tripForm.unloading_date}
+                        value={tripForm.unloading_date || ''}
                         onChange={e => setTripForm({ ...tripForm, unloading_date: e.target.value })}
                         className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#2476C7]"
                         required
@@ -1379,7 +1521,7 @@ export default function App() {
                       <input
                         type="number"
                         min="0"
-                        value={tripForm.manual_rate}
+                        value={tripForm.manual_rate || ''}
                         onChange={e => setTripForm({ ...tripForm, manual_rate: e.target.value })}
                         className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#2476C7]"
                         placeholder="Leave blank to use agreed rate"
@@ -1389,7 +1531,7 @@ export default function App() {
                     <div>
                       <label className="block text-xs font-semibold text-slate-600 mb-1">Waiting Charges Applicable</label>
                       <select
-                        value={tripForm.waiting_charges_applicable}
+                        value={tripForm.waiting_charges_applicable || 'Not Applicable'}
                         onChange={e => setTripForm({ ...tripForm, waiting_charges_applicable: e.target.value })}
                         className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#2476C7]"
                       >
@@ -1404,7 +1546,7 @@ export default function App() {
                         <input
                           type="number"
                           min="0"
-                          value={tripForm.waiting_detention_charges}
+                          value={tripForm.waiting_detention_charges ?? 0}
                           onChange={e => setTripForm({ ...tripForm, waiting_detention_charges: Number(e.target.value) })}
                           className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#2476C7]"
                           required
@@ -1415,7 +1557,7 @@ export default function App() {
                     <div>
                       <label className="block text-xs font-semibold text-slate-600 mb-1">Delivery Status</label>
                       <select
-                        value={tripForm.delivery_status}
+                        value={tripForm.delivery_status || 'Pending Loading'}
                         onChange={e => setTripForm({ ...tripForm, delivery_status: e.target.value })}
                         className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#2476C7]"
                       >
@@ -1432,7 +1574,7 @@ export default function App() {
                         <label className="block text-xs font-semibold text-slate-600 mb-1">Delivery Completed Date</label>
                         <input
                           type="date"
-                          value={tripForm.delivery_completed_date}
+                          value={tripForm.delivery_completed_date || ''}
                           onChange={e => setTripForm({ ...tripForm, delivery_completed_date: e.target.value })}
                           className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#2476C7]"
                           required
@@ -1443,7 +1585,7 @@ export default function App() {
                     <div className="sm:col-span-2">
                       <label className="block text-xs font-semibold text-slate-600 mb-1">Remarks</label>
                       <textarea
-                        value={tripForm.remarks}
+                        value={tripForm.remarks || ''}
                         onChange={e => setTripForm({ ...tripForm, remarks: e.target.value })}
                         className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#2476C7]"
                         rows={2}
@@ -1464,24 +1606,22 @@ export default function App() {
             </div>
           )}
 
-          {/* ================= 4. ADD NEW TRIP TAB SHORTCUT ================= */}
+          {/* ================= 4. ADD TRIP TAB (DIRECT) ================= */}
           {activeTab === 'add_trip' && (
             <div className="max-w-2xl mx-auto bg-white p-8 rounded-2xl shadow-sm border border-slate-100">
-              <h3 className="text-xl font-bold text-[#142D4E] mb-2">Create New Trip</h3>
-              <p className="text-xs text-slate-500 mb-6">Fill in the delivery details below. Trip ID will be generated automatically.</p>
-              
-              <form onSubmit={handleSaveTrip} className="space-y-4 text-sm">
+              <h3 className="text-lg font-bold text-[#142D4E] mb-6">Create New Delivery Trip</h3>
+              <form onSubmit={handleSaveTrip} className="space-y-4 text-xs">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Search & Select Driver / Vehicle</label>
                   <input
                     type="text"
                     placeholder="Search by driver name or vehicle no..."
-                    value={searchTerm}
+                    value={searchTerm || ''}
                     onChange={e => setSearchTerm(e.target.value)}
-                    className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-medium mb-2 focus:outline-none focus:ring-2 focus:ring-[#2476C7]"
+                    className="w-full border border-slate-200 rounded-xl p-2 text-xs font-medium mb-1.5 focus:outline-none focus:ring-2 focus:ring-[#2476C7]"
                   />
                   <select
-                    value={tripForm.master_record_id}
+                    value={tripForm.master_record_id || ''}
                     onChange={e => {
                       const mId = e.target.value;
                       const m = masterRecords.find((item: any) => String(item.id) === String(mId));
@@ -1495,7 +1635,7 @@ export default function App() {
                         setTripForm({ ...tripForm, master_record_id: mId });
                       }
                     }}
-                    className="w-full border border-slate-200 rounded-xl p-3 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#2476C7]"
+                    className="w-full border border-slate-200 rounded-xl p-3 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#2476C7]"
                     required
                   >
                     <option value="">-- Choose from {masterRecords.filter((m: any) => m.driver_name.toLowerCase().includes(searchTerm.toLowerCase()) || m.vehicle_number.toLowerCase().includes(searchTerm.toLowerCase())).length} matching drivers/vehicles --</option>
@@ -1503,7 +1643,7 @@ export default function App() {
                       .filter((m: any) => m.driver_name.toLowerCase().includes(searchTerm.toLowerCase()) || m.vehicle_number.toLowerCase().includes(searchTerm.toLowerCase()))
                       .map((m: any) => (
                         <option key={m.id} value={m.id}>
-                          {m.driver_name} | {m.vehicle_number} ({m.truck_type}) - Rate: {m.agreed_rate_per_delivery} SAR
+                          {m.driver_name} | {m.vehicle_number} ({m.truck_type})
                         </option>
                     ))}
                   </select>
@@ -1514,10 +1654,9 @@ export default function App() {
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Cargo Description</label>
                     <input
                       type="text"
-                      value={tripForm.description}
+                      value={tripForm.description || ''}
                       onChange={e => setTripForm({ ...tripForm, description: e.target.value })}
-                      className="w-full border border-slate-200 rounded-xl p-3 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#2476C7]"
-                      placeholder="e.g. Steel Line Pipes"
+                      className="w-full border border-slate-200 rounded-xl p-3 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#2476C7]"
                       required
                     />
                   </div>
@@ -1526,9 +1665,9 @@ export default function App() {
                     <input
                       type="number"
                       min="0"
-                      value={tripForm.number_of_pipes_loaded}
+                      value={tripForm.number_of_pipes_loaded ?? 30}
                       onChange={e => setTripForm({ ...tripForm, number_of_pipes_loaded: Number(e.target.value) })}
-                      className="w-full border border-slate-200 rounded-xl p-3 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#2476C7]"
+                      className="w-full border border-slate-200 rounded-xl p-3 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#2476C7]"
                       required
                     />
                   </div>
@@ -1536,9 +1675,9 @@ export default function App() {
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Loading Site</label>
                     <input
                       type="text"
-                      value={tripForm.loading_site}
+                      value={tripForm.loading_site || ''}
                       onChange={e => setTripForm({ ...tripForm, loading_site: e.target.value })}
-                      className="w-full border border-slate-200 rounded-xl p-3 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#2476C7]"
+                      className="w-full border border-slate-200 rounded-xl p-3 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#2476C7]"
                       required
                     />
                   </div>
@@ -1546,9 +1685,9 @@ export default function App() {
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Loading Date</label>
                     <input
                       type="date"
-                      value={tripForm.loading_date}
+                      value={tripForm.loading_date || ''}
                       onChange={e => setTripForm({ ...tripForm, loading_date: e.target.value })}
-                      className="w-full border border-slate-200 rounded-xl p-3 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#2476C7]"
+                      className="w-full border border-slate-200 rounded-xl p-3 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#2476C7]"
                       required
                     />
                   </div>
@@ -1556,9 +1695,9 @@ export default function App() {
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Offloading Site</label>
                     <input
                       type="text"
-                      value={tripForm.offloading_site}
+                      value={tripForm.offloading_site || ''}
                       onChange={e => setTripForm({ ...tripForm, offloading_site: e.target.value })}
-                      className="w-full border border-slate-200 rounded-xl p-3 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#2476C7]"
+                      className="w-full border border-slate-200 rounded-xl p-3 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#2476C7]"
                       required
                     />
                   </div>
@@ -1566,16 +1705,16 @@ export default function App() {
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Unloading Date</label>
                     <input
                       type="date"
-                      value={tripForm.unloading_date}
+                      value={tripForm.unloading_date || ''}
                       onChange={e => setTripForm({ ...tripForm, unloading_date: e.target.value })}
-                      className="w-full border border-slate-200 rounded-xl p-3 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#2476C7]"
+                      className="w-full border border-slate-200 rounded-xl p-3 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#2476C7]"
                       required
                     />
                   </div>
                 </div>
 
-                <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-                  <button type="submit" className="px-6 py-3 rounded-xl text-sm font-semibold bg-[#142D4E] hover:bg-[#142D4E]/90 text-white shadow">
+                <div className="flex justify-end gap-3 pt-4">
+                  <button type="submit" className="px-6 py-3 rounded-xl text-xs font-semibold bg-[#142D4E] hover:bg-[#142D4E]/90 text-white shadow">
                     Create Trip Record
                   </button>
                 </div>
@@ -1587,20 +1726,20 @@ export default function App() {
           {activeTab === 'fleet' && (
             <div className="space-y-4">
               <div className="flex items-center justify-between bg-white p-4 rounded-2xl shadow-sm border border-slate-100">
-                <h3 className="font-bold text-lg text-[#142D4E]">Master Fleet & Driver Records (11 Columns)</h3>
+                <h3 className="font-bold text-lg text-[#142D4E]">Master Fleet & Driver Directory</h3>
                 <div className="flex items-center gap-3">
-                  <label className="flex items-center gap-2 bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer shadow">
+                  <label className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer shadow-sm">
                     <Upload size={16} /> Import Excel
                     <input type="file" accept=".xlsx, .xls, .csv" onChange={handleFileUpload} className="hidden" />
                   </label>
-                  <button onClick={() => { setEditingMaster(null); setShowMasterModal(true); }} className="flex items-center gap-2 bg-[#142D4E] hover:bg-[#142D4E]/90 text-white px-4 py-2 rounded-xl text-xs font-semibold shadow">
-                    <PlusCircle size={16} /> Add Driver / Vehicle
-                  </button>
-                  <button onClick={() => exportToExcel(masterRecords, 'master_records', 'Fleet')} className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl text-xs font-semibold">
+                  <button onClick={() => exportToExcel(masterRecords, 'fleet_directory', 'Fleet')} className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl text-xs font-semibold">
                     <Download size={16} /> Export Excel
                   </button>
                   <button onClick={() => setPrintPreview({ title: 'Master Fleet & Driver Records', data: masterRecords, type: 'fleet' })} className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl text-xs font-semibold">
                     <Printer size={16} /> Print Report
+                  </button>
+                  <button onClick={() => { setEditingMaster(null); setMasterForm({ driver_name: '', vehicle_number: '', truck_type: 'Flatbed 40ft', status: 'Active', notes: '', driver_contact_number: '', contractor_company_name: '', contractor_contact_number: '', arranged_by: '', commission_per_delivery: 150, agreed_rate_per_delivery: 1900 }); setShowMasterModal(true); }} className="flex items-center gap-2 bg-[#142D4E] hover:bg-[#142D4E]/90 text-white px-4 py-2 rounded-xl text-xs font-semibold shadow">
+                    <PlusCircle size={16} /> Add Fleet Unit
                   </button>
                 </div>
               </div>
@@ -1611,40 +1750,30 @@ export default function App() {
                     <thead>
                       <tr className="bg-[#142D4E] text-white font-semibold">
                         <th className="p-3">Driver Name</th>
-                        <th className="p-3">Vehicle Number</th>
+                        <th className="p-3">Vehicle / Plate No.</th>
                         <th className="p-3">Truck Type</th>
+                        <th className="p-3">Contractor / Supplier</th>
+                        <th className="p-3 text-center">Commission (SAR)</th>
+                        <th className="p-3 text-center">Agreed Rate (SAR)</th>
                         <th className="p-3">Status</th>
-                        <th className="p-3">Driver Contact</th>
-                        <th className="p-3">Contractor Company</th>
-                        <th className="p-3">Contractor Contact</th>
-                        <th className="p-3">Arranged By</th>
-                        <th className="p-3 text-right">Commission (SAR)</th>
-                        <th className="p-3 text-right">Agreed Rate (SAR)</th>
-                        <th className="p-3 text-center">Actions</th>
+                        <th className="p-3 text-right">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {masterRecords.map((m: any) => (
                         <tr key={m.id} className="hover:bg-slate-50">
-                          <td className="p-3 font-semibold text-[#142D4E]">{m.driver_name}</td>
-                          <td className="p-3 font-mono font-bold text-[#2476C7]">{m.vehicle_number}</td>
+                          <td className="p-3 font-semibold text-[#142D4E]">{m.driver_name} <br/><span className="text-[10px] text-slate-400">{m.driver_contact_number}</span></td>
+                          <td className="p-3 font-mono font-bold">{m.vehicle_number}</td>
                           <td className="p-3">{m.truck_type}</td>
-                          <td className="p-3">
-                            <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-semibold ${m.status === 'Active' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>
-                              {m.status}
-                            </span>
-                          </td>
-                          <td className="p-3">{m.driver_contact_number}</td>
-                          <td className="p-3">{m.contractor_company_name}</td>
-                          <td className="p-3">{m.contractor_contact_number}</td>
-                          <td className="p-3">{m.arranged_by}</td>
-                          <td className="p-3 text-right font-semibold text-purple-700">{(m.commission_per_delivery || 0).toLocaleString()} SAR</td>
-                          <td className="p-3 text-right font-bold text-emerald-700">{(m.agreed_rate_per_delivery || 0).toLocaleString()} SAR</td>
-                          <td className="p-3 text-center flex items-center justify-center gap-2">
+                          <td className="p-3">{m.contractor_company_name || 'Direct Fleet'}</td>
+                          <td className="p-3 text-center font-semibold text-purple-700">{(m.commission_per_delivery || 0).toLocaleString()} SAR</td>
+                          <td className="p-3 text-center font-semibold text-emerald-700">{(m.agreed_rate_per_delivery || 0).toLocaleString()} SAR</td>
+                          <td className="p-3"><span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold">{m.status || 'Active'}</span></td>
+                          <td className="p-3 text-right flex items-center justify-end gap-2">
                             <button onClick={() => { setEditingMaster(m); setMasterForm({ ...m, notes: m.notes ?? '', driver_contact_number: m.driver_contact_number ?? '', contractor_company_name: m.contractor_company_name ?? '', contractor_contact_number: m.contractor_contact_number ?? '', arranged_by: m.arranged_by ?? '' }); setShowMasterModal(true); }} className="p-1 hover:bg-slate-200 rounded text-blue-600" title="Edit">
                               <Edit size={14} />
                             </button>
-                            <button onClick={() => setDeletingItem({ type: 'master', id: m.id, name: `${m.driver_name} (${m.vehicle_number})` })} className="p-1 hover:bg-slate-200 rounded text-rose-600" title="Delete">
+                            <button onClick={() => setDeletingItem({ type: 'master', id: m.id, name: m.driver_name })} className="p-1 hover:bg-slate-200 rounded text-rose-600" title="Delete">
                               <Trash2 size={14} />
                             </button>
                           </td>
@@ -1654,75 +1783,72 @@ export default function App() {
                   </table>
                 </div>
               </div>
+            </div>
+          )}
 
-              {/* Master Record Modal */}
-              {showMasterModal && (
-                <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-                  <div className="bg-white rounded-2xl shadow-2xl max-w-xl w-full p-6">
-                    <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-4">
-                      <h3 className="text-lg font-bold text-[#142D4E]">
-                        {editingMaster ? 'Edit Fleet Record' : 'Add New Driver & Vehicle'}
-                      </h3>
-                      <button onClick={() => setShowMasterModal(false)} className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-500">
-                        <X size={20} />
-                      </button>
-                    </div>
-
-                    <form onSubmit={handleSaveMaster} className="space-y-3 text-sm">
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-xs font-semibold text-slate-600 mb-1">Driver Name</label>
-                          <input type="text" value={masterForm.driver_name || ''} onChange={e => setMasterForm({ ...masterForm, driver_name: e.target.value })} className="w-full border border-slate-200 rounded-xl p-2 text-xs font-medium" required />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-semibold text-slate-600 mb-1">Vehicle Number</label>
-                          <input type="text" value={masterForm.vehicle_number || ''} onChange={e => setMasterForm({ ...masterForm, vehicle_number: e.target.value })} className="w-full border border-slate-200 rounded-xl p-2 text-xs font-medium" required />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-semibold text-slate-600 mb-1">Truck Type / Trailer</label>
-                          <input type="text" value={masterForm.truck_type || ''} onChange={e => setMasterForm({ ...masterForm, truck_type: e.target.value })} className="w-full border border-slate-200 rounded-xl p-2 text-xs font-medium" required />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-semibold text-slate-600 mb-1">Status</label>
-                          <select value={masterForm.status || 'Active'} onChange={e => setMasterForm({ ...masterForm, status: e.target.value })} className="w-full border border-slate-200 rounded-xl p-2 text-xs font-medium">
-                            <option value="Active">Active</option>
-                            <option value="Inactive">Inactive</option>
-                          </select>
-                        </div>
-                        <div>
-                          <label className="block text-xs font-semibold text-slate-600 mb-1">Driver Contact Number</label>
-                          <input type="text" value={masterForm.driver_contact_number || ''} onChange={e => setMasterForm({ ...masterForm, driver_contact_number: e.target.value })} className="w-full border border-slate-200 rounded-xl p-2 text-xs font-medium" />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-semibold text-slate-600 mb-1">Contractor Company Name</label>
-                          <input type="text" value={masterForm.contractor_company_name || ''} onChange={e => setMasterForm({ ...masterForm, contractor_company_name: e.target.value })} className="w-full border border-slate-200 rounded-xl p-2 text-xs font-medium" />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-semibold text-slate-600 mb-1">Contractor Contact</label>
-                          <input type="text" value={masterForm.contractor_contact_number || ''} onChange={e => setMasterForm({ ...masterForm, contractor_contact_number: e.target.value })} className="w-full border border-slate-200 rounded-xl p-2 text-xs font-medium" />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-semibold text-slate-600 mb-1">Arranged By</label>
-                          <input type="text" value={masterForm.arranged_by || ''} onChange={e => setMasterForm({ ...masterForm, arranged_by: e.target.value })} className="w-full border border-slate-200 rounded-xl p-2 text-xs font-medium" />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-semibold text-slate-600 mb-1">Commission per Delivery (SAR)</label>
-                          <input type="number" min="0" value={masterForm.commission_per_delivery ?? 0} onChange={e => setMasterForm({ ...masterForm, commission_per_delivery: Number(e.target.value) })} className="w-full border border-slate-200 rounded-xl p-2 text-xs font-medium" required />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-semibold text-slate-600 mb-1">Agreed Rate per Delivery (SAR)</label>
-                          <input type="number" min="0" value={masterForm.agreed_rate_per_delivery ?? 0} onChange={e => setMasterForm({ ...masterForm, agreed_rate_per_delivery: Number(e.target.value) })} className="w-full border border-slate-200 rounded-xl p-2 text-xs font-medium" required />
-                        </div>
-                      </div>
-
-                      <div className="flex justify-end gap-3 pt-3">
-                        <button type="button" onClick={() => setShowMasterModal(false)} className="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-100 text-slate-700">Cancel</button>
-                        <button type="submit" className="px-5 py-2 rounded-xl text-xs font-semibold bg-[#142D4E] text-white">Save Record</button>
-                      </div>
-                    </form>
-                  </div>
+          {/* Master Record Modal */}
+          {showMasterModal && (
+            <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-white rounded-2xl shadow-2xl max-w-xl w-full p-6 space-y-4">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                  <h3 className="font-bold text-base text-[#142D4E]">{editingMaster ? 'Edit Fleet & Driver Record' : 'Add New Fleet Unit'}</h3>
+                  <button onClick={() => setShowMasterModal(false)} className="p-1 hover:bg-slate-100 rounded-lg text-slate-400">
+                    <X size={20} />
+                  </button>
                 </div>
-              )}
+                <form onSubmit={handleSaveMaster} className="space-y-3 text-sm">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">Driver Name</label>
+                      <input type="text" value={masterForm.driver_name || ''} onChange={e => setMasterForm({ ...masterForm, driver_name: e.target.value })} className="w-full border border-slate-200 rounded-xl p-2 text-xs font-medium" required />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">Vehicle Number</label>
+                      <input type="text" value={masterForm.vehicle_number || ''} onChange={e => setMasterForm({ ...masterForm, vehicle_number: e.target.value })} className="w-full border border-slate-200 rounded-xl p-2 text-xs font-medium" required />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">Truck Type / Trailer</label>
+                      <input type="text" value={masterForm.truck_type || ''} onChange={e => setMasterForm({ ...masterForm, truck_type: e.target.value })} className="w-full border border-slate-200 rounded-xl p-2 text-xs font-medium" required />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">Status</label>
+                      <select value={masterForm.status || 'Active'} onChange={e => setMasterForm({ ...masterForm, status: e.target.value })} className="w-full border border-slate-200 rounded-xl p-2 text-xs font-medium">
+                        <option value="Active">Active</option>
+                        <option value="Inactive">Inactive</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">Driver Contact Number</label>
+                      <input type="text" value={masterForm.driver_contact_number || ''} onChange={e => setMasterForm({ ...masterForm, driver_contact_number: e.target.value })} className="w-full border border-slate-200 rounded-xl p-2 text-xs font-medium" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">Contractor Company Name</label>
+                      <input type="text" value={masterForm.contractor_company_name || ''} onChange={e => setMasterForm({ ...masterForm, contractor_company_name: e.target.value })} className="w-full border border-slate-200 rounded-xl p-2 text-xs font-medium" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">Contractor Contact</label>
+                      <input type="text" value={masterForm.contractor_contact_number || ''} onChange={e => setMasterForm({ ...masterForm, contractor_contact_number: e.target.value })} className="w-full border border-slate-200 rounded-xl p-2 text-xs font-medium" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">Arranged By</label>
+                      <input type="text" value={masterForm.arranged_by || ''} onChange={e => setMasterForm({ ...masterForm, arranged_by: e.target.value })} className="w-full border border-slate-200 rounded-xl p-2 text-xs font-medium" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">Commission per Delivery (SAR)</label>
+                      <input type="number" min="0" value={masterForm.commission_per_delivery ?? 0} onChange={e => setMasterForm({ ...masterForm, commission_per_delivery: Number(e.target.value) })} className="w-full border border-slate-200 rounded-xl p-2 text-xs font-medium" required />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">Agreed Rate per Delivery (SAR)</label>
+                      <input type="number" min="0" value={masterForm.agreed_rate_per_delivery ?? 0} onChange={e => setMasterForm({ ...masterForm, agreed_rate_per_delivery: Number(e.target.value) })} className="w-full border border-slate-200 rounded-xl p-2 text-xs font-medium" required />
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end gap-3 pt-3">
+                    <button type="button" onClick={() => setShowMasterModal(false)} className="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-100 text-slate-700">Cancel</button>
+                    <button type="submit" className="px-5 py-2 rounded-xl text-xs font-semibold bg-[#142D4E] text-white">Save Record</button>
+                  </div>
+                </form>
+              </div>
             </div>
           )}
 
@@ -1730,59 +1856,37 @@ export default function App() {
           {activeTab === 'client_status' && (
             <div className="space-y-4">
               <div className="flex items-center justify-between bg-white p-4 rounded-2xl shadow-sm border border-slate-100">
-                <h3 className="font-bold text-lg text-[#142D4E]">Client Status (16 Columns Read-Only View)</h3>
+                <h3 className="font-bold text-lg text-[#142D4E]">Client Delivery Status Summary</h3>
                 <div className="flex items-center gap-3">
                   <button onClick={() => exportToExcel(clientStatusList, 'client_status', 'Status')} className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl text-xs font-semibold">
                     <Download size={16} /> Export Excel
                   </button>
                   <button onClick={() => setPrintPreview({ title: 'Client Status Report', data: clientStatusList, type: 'client_status' })} className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl text-xs font-semibold">
-                    <Printer size={16} /> Print
+                    <Printer size={16} /> Print Report
                   </button>
                 </div>
               </div>
 
               <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
-                <div className="overflow-x-auto max-h-[70vh]">
-                  <table className="w-full text-left border-collapse text-xs whitespace-nowrap">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-[#142D4E] text-white font-semibold">
-                        <th className="p-3">Trip ID</th>
-                        <th className="p-3">Description</th>
-                        <th className="p-3">No. of Pipes</th>
-                        <th className="p-3">Driver Name</th>
-                        <th className="p-3">Vehicle No</th>
-                        <th className="p-3">Trailer Type</th>
-                        <th className="p-3">Loading Site</th>
-                        <th className="p-3">Loading Date</th>
-                        <th className="p-3">Loading Time</th>
-                        <th className="p-3">Offloading Site</th>
-                        <th className="p-3">Unloading Date</th>
-                        <th className="p-3">Unloading Time</th>
-                        <th className="p-3">Delivery Status</th>
-                        <th className="p-3">Completed Date</th>
-                        <th className="p-3">Waiting Applicable</th>
-                        <th className="p-3">Waiting Charges (SAR)</th>
+                        <th className="p-3">Supplier / Contractor</th>
+                        <th className="p-3 text-center">Total Trips</th>
+                        <th className="p-3 text-center">Completed Deliveries</th>
+                        <th className="p-3 text-center">Total Pipes Delivered</th>
+                        <th className="p-3 text-right">Total Payable (SAR)</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {clientStatusList.map((cs: any, i: number) => (
+                      {clientStatusList.map((c: any, i: number) => (
                         <tr key={i} className="hover:bg-slate-50">
-                          <td className="p-3 font-bold text-[#2476C7]">{cs.trip_id}</td>
-                          <td className="p-3">{cs.description}</td>
-                          <td className="p-3 text-center">{cs.number_of_pipes}</td>
-                          <td className="p-3 font-semibold">{cs.driver_name}</td>
-                          <td className="p-3 font-mono">{cs.vehicle_no}</td>
-                          <td className="p-3">{cs.trailer_type}</td>
-                          <td className="p-3">{cs.loading_site}</td>
-                          <td className="p-3">{cs.loading_date}</td>
-                          <td className="p-3">{cs.loading_time}</td>
-                          <td className="p-3">{cs.offloading_site}</td>
-                          <td className="p-3">{cs.unloading_date}</td>
-                          <td className="p-3">{cs.unloading_time}</td>
-                          <td className="p-3">{renderStatusBadge(cs.delivery_status)}</td>
-                          <td className="p-3">{cs.completed_date || '-'}</td>
-                          <td className="p-3">{cs.waiting_charges_applicable}</td>
-                          <td className="p-3 font-semibold">{cs.waiting_charges} SAR</td>
+                          <td className="p-3 font-semibold text-[#142D4E]">{c.supplier}</td>
+                          <td className="p-3 text-center font-bold">{c.total_trips}</td>
+                          <td className="p-3 text-center text-emerald-700 font-semibold">{c.completed_deliveries}</td>
+                          <td className="p-3 text-center">{c.total_pipes}</td>
+                          <td className="p-3 text-right font-bold text-[#142D4E]">{(c.total_payable || 0).toLocaleString()} SAR</td>
                         </tr>
                       ))}
                     </tbody>
@@ -1795,36 +1899,21 @@ export default function App() {
           {/* ================= 7. CLIENT DELIVERY REPORT ================= */}
           {activeTab === 'client_report' && (
             <div className="space-y-4">
-              <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-wrap items-center justify-between gap-4">
-                <div className="flex flex-wrap items-center gap-3 text-xs">
-                  <div>
-                    <span className="font-semibold block text-slate-500 mb-1">Date Filter Type:</span>
-                    <select value={reportDateType} onChange={e => setReportDateType(e.target.value)} className="border border-slate-200 rounded-xl p-2 font-medium">
-                      <option value="loading_date">Loading Date</option>
-                      <option value="unloading_date">Unloading Date</option>
-                      <option value="delivery_completed_date">Completed Date</option>
-                    </select>
-                  </div>
-                  <div>
-                    <span className="font-semibold block text-slate-500 mb-1">Status Filter:</span>
-                    <select value={reportStatus} onChange={e => setReportStatus(e.target.value)} className="border border-slate-200 rounded-xl p-2 font-medium">
-                      <option value="All">All Statuses</option>
-                      <option value="Delivered">Delivered</option>
-                      <option value="In Progress">In Progress</option>
-                      <option value="Cancelled">Cancelled</option>
-                    </select>
-                  </div>
-                  <div>
-                    <span className="font-semibold block text-slate-500 mb-1">Show Undated:</span>
-                    <select value={reportShowUndated} onChange={e => setReportShowUndated(e.target.value)} className="border border-slate-200 rounded-xl p-2 font-medium">
-                      <option value="No">No</option>
-                      <option value="Yes">Yes</option>
-                    </select>
-                  </div>
-                </div>
-
+              <div className="flex items-center justify-between bg-white p-4 rounded-2xl shadow-sm border border-slate-100">
+                <h3 className="font-bold text-lg text-[#142D4E]">Detailed Client Delivery Report</h3>
                 <div className="flex items-center gap-3">
-                  <button onClick={() => exportToExcel(clientReportData.rows, 'client_delivery_report', 'Report')} className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl text-xs font-semibold">
+                  <select value={reportDateType} onChange={e => setReportDateType(e.target.value)} className="border border-slate-200 rounded-xl p-2 font-medium">
+                    <option value="loading_date">Loading Date</option>
+                    <option value="unloading_date">Unloading Date</option>
+                    <option value="delivery_completed_date">Completed Date</option>
+                  </select>
+                  <select value={reportStatus} onChange={e => setReportStatus(e.target.value)} className="border border-slate-200 rounded-xl p-2 font-medium">
+                    <option value="All">All Statuses</option>
+                    <option value="Delivered">Delivered</option>
+                    <option value="In Progress">In Progress</option>
+                    <option value="Cancelled">Cancelled</option>
+                  </select>
+                  <button onClick={() => exportToExcel(clientReportData.rows, 'client_delivery_report', 'ClientReport')} className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl text-xs font-semibold">
                     <Download size={16} /> Export Excel
                   </button>
                   <button onClick={() => setPrintPreview({ title: 'Client Delivery Report', data: clientReportData.rows, type: 'client_report' })} className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl text-xs font-semibold">
@@ -1833,63 +1922,32 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Summary Totals Cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-                <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100">
-                  <p className="text-xs text-slate-500 font-semibold">Total Trips</p>
-                  <h4 className="text-xl font-black text-[#142D4E] mt-1">{clientReportData.totals.totalTrips}</h4>
-                </div>
-                <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100">
-                  <p className="text-xs text-slate-500 font-semibold">Delivered Trips</p>
-                  <h4 className="text-xl font-black text-emerald-700 mt-1">{clientReportData.totals.deliveredTrips}</h4>
-                </div>
-                <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100">
-                  <p className="text-xs text-slate-500 font-semibold">Total Pipes</p>
-                  <h4 className="text-xl font-black text-blue-700 mt-1">{clientReportData.totals.totalPipes}</h4>
-                </div>
-                <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100">
-                  <p className="text-xs text-slate-500 font-semibold">Total Waiting Charges</p>
-                  <h4 className="text-xl font-black text-amber-700 mt-1">{clientReportData.totals.totalWaitingCharges.toLocaleString()} SAR</h4>
-                </div>
-              </div>
-
-              {/* Report Table */}
               <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
-                <div className="overflow-x-auto max-h-[60vh]">
+                <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-[#142D4E] text-white font-semibold">
-                        <th className="p-3">S.No</th>
                         <th className="p-3">Trip ID</th>
-                        <th className="p-3">Loading Date</th>
-                        <th className="p-3">Description</th>
-                        <th className="p-3">Pipes</th>
-                        <th className="p-3">Driver Name</th>
-                        <th className="p-3">Vehicle No</th>
-                        <th className="p-3">Trailer Type</th>
-                        <th className="p-3">Loading Site</th>
-                        <th className="p-3">Offloading Site</th>
-                        <th className="p-3">Unloading Date</th>
-                        <th className="p-3">Delivery Status</th>
-                        <th className="p-3 text-right">Waiting Charges (SAR)</th>
+                        <th className="p-3">Driver & Vehicle</th>
+                        <th className="p-3">Cargo Description</th>
+                        <th className="p-3 text-center">Pipes</th>
+                        <th className="p-3">Loading Route</th>
+                        <th className="p-3">Unloading Route</th>
+                        <th className="p-3">Status</th>
+                        <th className="p-3 text-right">Payable (SAR)</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {clientReportData.rows.map((r: any, idx: number) => (
-                        <tr key={idx} className="hover:bg-slate-50">
-                          <td className="p-3">{r.s_no}</td>
-                          <td className="p-3 font-bold text-[#2476C7]">{r.trip_id}</td>
-                          <td className="p-3">{r.loading_date}</td>
-                          <td className="p-3">{r.description}</td>
-                          <td className="p-3 text-center font-semibold">{r.pipes}</td>
-                          <td className="p-3">{r.driver_name}</td>
-                          <td className="p-3 font-mono">{r.vehicle_no}</td>
-                          <td className="p-3">{r.trailer_type}</td>
-                          <td className="p-3">{r.loading_site}</td>
-                          <td className="p-3">{r.offloading_site}</td>
-                          <td className="p-3">{r.unloading_date}</td>
-                          <td className="p-3">{renderStatusBadge(r.delivery_status)}</td>
-                          <td className="p-3 text-right font-semibold">{r.waiting_charges} SAR</td>
+                      {clientReportData.rows.map((t: any) => (
+                        <tr key={t.id} className="hover:bg-slate-50">
+                          <td className="p-3 font-mono font-bold text-[#142D4E]">{t.trip_id}</td>
+                          <td className="p-3 font-semibold">{t.select_driver_or_vehicle}</td>
+                          <td className="p-3">{t.description}</td>
+                          <td className="p-3 text-center font-bold">{t.number_of_pipes_loaded}</td>
+                          <td className="p-3 text-slate-600">{t.loading_site} <br/><span className="text-[10px] text-slate-400">{t.loading_date}</span></td>
+                          <td className="p-3 text-slate-600">{t.offloading_site} <br/><span className="text-[10px] text-slate-400">{t.unloading_date}</span></td>
+                          <td className="p-3"><span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-semibold">{t.delivery_status}</span></td>
+                          <td className="p-3 text-right font-bold text-emerald-700">{(t.total_payable || 0).toLocaleString()} SAR</td>
                         </tr>
                       ))}
                     </tbody>
@@ -1901,11 +1959,11 @@ export default function App() {
 
           {/* ================= 8. FINANCIAL SUMMARY ================= */}
           {activeTab === 'financial_summary' && (
-            <div className="space-y-6">
+            <div className="space-y-4">
               <div className="flex items-center justify-between bg-white p-4 rounded-2xl shadow-sm border border-slate-100">
-                <h3 className="font-bold text-lg text-[#142D4E]">Financial Summary & Truck/Driver Totals</h3>
+                <h3 className="font-bold text-lg text-[#142D4E]">Financial Summary & Reconciliation</h3>
                 <div className="flex items-center gap-3">
-                  <button onClick={() => exportToExcel(financialSummary.truckSummary, 'financial_summary', 'Summary')} className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl text-xs font-semibold">
+                  <button onClick={() => exportToExcel(financialSummary.truckSummary, 'financial_summary', 'Financial')} className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl text-xs font-semibold">
                     <Download size={16} /> Export Excel
                   </button>
                   <button onClick={() => setPrintPreview({ title: 'Financial Summary Report', data: financialSummary.truckSummary, type: 'financial_summary' })} className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl text-xs font-semibold">
@@ -1914,77 +1972,28 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Overall Metrics Cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-4">
-                {[
-                  { label: 'Total Trips (Active)', value: financialSummary.metrics?.totalTrips || 0 },
-                  { label: 'Completed Deliveries', value: financialSummary.metrics?.completedDeliveries || 0 },
-                  { label: 'Payable to Suppliers', value: `${(financialSummary.metrics?.payableToSuppliers || 0).toLocaleString()} SAR` },
-                  { label: 'Pending / In-Progress', value: financialSummary.metrics?.pendingTrips || 0 },
-                  { label: 'Waiting Charges', value: `${(financialSummary.metrics?.waitingCharges || 0).toLocaleString()} SAR` },
-                  { label: 'Commission Payable', value: `${(financialSummary.metrics?.commissionPayable || 0).toLocaleString()} SAR` },
-                ].map((m, idx) => (
-                  <div key={idx} className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100">
-                    <p className="text-[11px] font-semibold text-slate-500 uppercase">{m.label}</p>
-                    <h4 className="text-xl font-black text-[#142D4E] mt-1">{m.value}</h4>
-                  </div>
-                ))}
-              </div>
-
-              {/* Truck-wise & Driver-wise Summaries */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
-                  <h3 className="font-bold text-base text-[#142D4E] mb-4">Truck-wise Summary</h3>
-                  <div className="overflow-x-auto max-h-96">
-                    <table className="w-full text-left border-collapse text-xs">
-                      <thead>
-                        <tr className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
-                          <th className="p-3">Vehicle Number</th>
-                          <th className="p-3">Driver Name</th>
-                          <th className="p-3 text-center">Trips</th>
-                          <th className="p-3 text-center">Completed</th>
-                          <th className="p-3 text-right">Payable (SAR)</th>
+              <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-[#142D4E] text-white font-semibold">
+                        <th className="p-3">Vehicle Number</th>
+                        <th className="p-3 text-center">Total Trips</th>
+                        <th className="p-3 text-center">Completed Deliveries</th>
+                        <th className="p-3 text-right">Total Payable (SAR)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {financialSummary.truckSummary.map((ts: any, i: number) => (
+                        <tr key={i} className="hover:bg-slate-50">
+                          <td className="p-3 font-mono font-bold text-[#142D4E]">{ts.vehicle_number}</td>
+                          <td className="p-3 text-center font-bold">{ts.trips}</td>
+                          <td className="p-3 text-center text-emerald-700 font-semibold">{ts.completed_deliveries}</td>
+                          <td className="p-3 text-right font-bold text-emerald-700">{(ts.total_payable || 0).toLocaleString()} SAR</td>
                         </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {financialSummary.truckSummary?.map((row: any, i: number) => (
-                          <tr key={i} className="hover:bg-slate-50">
-                            <td className="p-3 font-mono font-bold text-[#2476C7]">{row.vehicle_number}</td>
-                            <td className="p-3">{row.driver_name}</td>
-                            <td className="p-3 text-center font-semibold">{row.trips}</td>
-                            <td className="p-3 text-center">{row.completed_deliveries}</td>
-                            <td className="p-3 text-right font-bold text-emerald-700">{(row.payable_amount || 0).toLocaleString()} SAR</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-
-                <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
-                  <h3 className="font-bold text-base text-[#142D4E] mb-4">Driver-wise Summary</h3>
-                  <div className="overflow-x-auto max-h-96">
-                    <table className="w-full text-left border-collapse text-xs">
-                      <thead>
-                        <tr className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
-                          <th className="p-3">Driver Name</th>
-                          <th className="p-3 text-center">Trips</th>
-                          <th className="p-3 text-center">Completed</th>
-                          <th className="p-3 text-right">Payable (SAR)</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {financialSummary.driverSummary?.map((row: any, i: number) => (
-                          <tr key={i} className="hover:bg-slate-50">
-                            <td className="p-3 font-semibold text-[#142D4E]">{row.driver_name}</td>
-                            <td className="p-3 text-center font-semibold">{row.trips}</td>
-                            <td className="p-3 text-center">{row.completed_deliveries}</td>
-                            <td className="p-3 text-right font-bold text-emerald-700">{(row.payable_amount || 0).toLocaleString()} SAR</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               </div>
             </div>
@@ -1994,10 +2003,7 @@ export default function App() {
           {activeTab === 'commission_report' && (
             <div className="space-y-4">
               <div className="flex items-center justify-between bg-white p-4 rounded-2xl shadow-sm border border-slate-100">
-                <div>
-                  <h3 className="font-bold text-lg text-[#142D4E]">Commission Report by Arranger</h3>
-                  <p className="text-xs text-slate-500">Total Commission Payable: <span className="font-bold text-purple-700">{(commissionReport.totalCommission || 0).toLocaleString()} SAR</span></p>
-                </div>
+                <h3 className="font-bold text-lg text-[#142D4E]">Driver & Broker Commission Accounting</h3>
                 <div className="flex items-center gap-3">
                   <button onClick={() => exportToExcel(commissionReport.rows, 'commission_report', 'Commission')} className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl text-xs font-semibold">
                     <Download size={16} /> Export Excel
@@ -2020,12 +2026,12 @@ export default function App() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {commissionReport.rows?.map((row: any, i: number) => (
+                      {commissionReport.rows.map((cr: any, i: number) => (
                         <tr key={i} className="hover:bg-slate-50">
-                          <td className="p-3 font-semibold text-[#142D4E]">{row.arranged_by || 'Unassigned'}</td>
-                          <td className="p-3 text-center font-semibold">{row.trips}</td>
-                          <td className="p-3 text-center">{row.completed_deliveries}</td>
-                          <td className="p-3 text-right font-bold text-purple-700">{(row.commission || 0).toLocaleString()} SAR</td>
+                          <td className="p-3 font-semibold text-[#142D4E]">{cr.arranged_by || 'Unassigned'}</td>
+                          <td className="p-3 text-center font-bold">{cr.trips}</td>
+                          <td className="p-3 text-center text-emerald-700 font-semibold">{cr.completed_deliveries}</td>
+                          <td className="p-3 text-right font-bold text-purple-700">{(cr.commission || 0).toLocaleString()} SAR</td>
                         </tr>
                       ))}
                     </tbody>
@@ -2090,7 +2096,7 @@ export default function App() {
             <div className="max-w-4xl mx-auto space-y-6">
               <div className="bg-rose-50 border border-rose-200 p-6 rounded-2xl shadow-sm">
                 <h3 className="text-lg font-bold text-rose-900 mb-2">Danger Zone</h3>
-                <p className="text-xs text-rose-700 mb-4">Permanently delete all trips, master records, and activity logs from the database so you can enter new data.</p>
+                <p className="text-xs text-rose-700 mb-4">Permanently delete all trips, master records, and activity logs from Firestore.</p>
                 <button
                   onClick={() => setShowResetModal(true)}
                   className="px-4 py-2.5 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white shadow"
@@ -2103,13 +2109,13 @@ export default function App() {
                 <h3 className="text-lg font-bold text-[#142D4E] mb-4">Application & Company Settings</h3>
                 <form onSubmit={async (e) => {
                   e.preventDefault();
-                  const res = await fetch('/api/settings', {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(settings)
-                  });
-                  if (res.ok) showNotification('success', 'Settings updated successfully.');
-                  else showNotification('error', 'Failed to update settings.');
+                  try {
+                    await setDoc(doc(db, 'settings', 'company_name'), { key: 'company_name', value: settings.company_name || '' });
+                    await setDoc(doc(db, 'settings', 'currency'), { key: 'currency', value: settings.currency || 'SAR' });
+                    showNotification('success', 'Settings updated successfully.');
+                  } catch (err: any) {
+                    showNotification('error', 'Failed to update settings: ' + err.message);
+                  }
                 }} className="space-y-4 text-sm">
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Company / Application Name</label>
@@ -2151,11 +2157,11 @@ export default function App() {
                     <tbody className="divide-y divide-slate-100">
                       {auditLogs.map((log: any) => (
                         <tr key={log.id}>
-                          <td className="p-3 font-mono">{log.id}</td>
+                          <td className="p-3 font-mono">{log.id.slice(0, 8)}</td>
                           <td className="p-3 font-semibold text-[#142D4E]">{log.entity_type}</td>
                           <td className="p-3"><span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 font-semibold">{log.action}</span></td>
                           <td className="p-3 truncate max-w-xs">{log.new_values}</td>
-                          <td className="p-3 text-slate-500">{log.created_at}</td>
+                          <td className="p-3 text-slate-500">{log.created_at ? log.created_at.split('T')[0] : '-'}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -2167,12 +2173,12 @@ export default function App() {
                 <div className="flex items-center justify-between">
                   <div>
                     <h3 className="text-lg font-bold text-[#142D4E]">User Management & Access Control</h3>
-                    <p className="text-xs text-slate-500">Add authorized staff members and manage their roles and access status.</p>
+                    <p className="text-xs text-slate-500">Add authorized staff members with password credentials and manage roles.</p>
                   </div>
                   <button
                     onClick={() => {
                       setUserModalMode('add');
-                      setUserForm({ name: '', email: '', role: 'Operations', active: 1 });
+                      setUserForm({ name: '', email: '', password: '', role: 'Operations', active: 1 });
                       setShowUserModal(true);
                     }}
                     className="flex items-center gap-2 bg-[#142D4E] hover:bg-[#142D4E]/90 text-white px-4 py-2 rounded-xl text-xs font-semibold shadow"
@@ -2208,7 +2214,7 @@ export default function App() {
                               <button
                                 onClick={() => {
                                   setSelectedUser(u);
-                                  setUserForm({ name: u?.name ?? '', email: u?.email ?? '', role: u?.role ?? 'Operations', active: u?.active ?? 1 });
+                                  setUserForm({ name: u?.name ?? '', email: u?.email ?? '', password: '', role: u?.role ?? 'Operations', active: u?.active ?? 1 });
                                   setUserModalMode('edit');
                                   setShowUserModal(true);
                                 }}
@@ -2236,7 +2242,7 @@ export default function App() {
         </main>
       </div>
 
-      {/* User Management In-App Modal */}
+      {/* User Management In-App Modal with Password Support */}
       {showUserModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-6 relative">
@@ -2252,22 +2258,31 @@ export default function App() {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                const url = userModalMode === 'add' ? '/api/users' : `/api/users/${selectedUser.id}`;
-                const method = userModalMode === 'add' ? 'POST' : 'PUT';
-
-                const res = await fetch(url, {
-                  method,
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify(userForm)
-                });
-
-                if (res.ok) {
-                  showNotification('success', userModalMode === 'add' ? 'User added successfully.' : 'User access updated successfully.');
+                try {
+                  if (userModalMode === 'add') {
+                    // Create Firebase Auth user with password
+                    await createUserWithEmailAndPassword(auth, userForm.email, userForm.password || 'password123');
+                    await addDoc(collection(db, 'users'), {
+                      name: userForm.name,
+                      email: userForm.email,
+                      role: userForm.role,
+                      active: Number(userForm.active),
+                      created_at: new Date().toISOString()
+                    });
+                    showNotification('success', 'New staff user created successfully in Firebase Auth & Firestore.');
+                  } else {
+                    await updateDoc(doc(db, 'users', selectedUser.id), {
+                      name: userForm.name,
+                      email: userForm.email,
+                      role: userForm.role,
+                      active: Number(userForm.active)
+                    });
+                    showNotification('success', 'User access updated successfully.');
+                  }
                   setShowUserModal(false);
-                  const uRes = await fetch('/api/users');
-                  setUsers(await uRes.json());
-                } else {
-                  showNotification('error', 'Failed to save user.');
+                  fetchData();
+                } catch (err: any) {
+                  showNotification('error', 'Operation failed: ' + err.message);
                 }
               }}
               className="space-y-4 text-sm"
@@ -2276,7 +2291,7 @@ export default function App() {
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Full Name</label>
                 <input
                   type="text"
-                  value={userForm.name}
+                  value={userForm.name || ''}
                   onChange={e => setUserForm({ ...userForm, name: e.target.value })}
                   required
                   className="w-full border border-slate-200 rounded-xl p-3 text-sm font-medium focus:outline-none focus:border-blue-500"
@@ -2288,18 +2303,32 @@ export default function App() {
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Email Address</label>
                 <input
                   type="email"
-                  value={userForm.email}
+                  value={userForm.email || ''}
                   onChange={e => setUserForm({ ...userForm, email: e.target.value })}
                   required
                   className="w-full border border-slate-200 rounded-xl p-3 text-sm font-medium focus:outline-none focus:border-blue-500"
-                  placeholder="e.g. ahmed@transmax.com"
+                  placeholder="e.g. ahmed@transport.com"
                 />
               </div>
+
+              {userModalMode === 'add' && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Password for Login</label>
+                  <input
+                    type="password"
+                    value={userForm.password || ''}
+                    onChange={e => setUserForm({ ...userForm, password: e.target.value })}
+                    required
+                    className="w-full border border-slate-200 rounded-xl p-3 text-sm font-medium focus:outline-none focus:border-blue-500"
+                    placeholder="Enter secure password..."
+                  />
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Role / Access Level</label>
                 <select
-                  value={userForm.role}
+                  value={userForm.role || 'Operations'}
                   onChange={e => setUserForm({ ...userForm, role: e.target.value })}
                   className="w-full border border-slate-200 rounded-xl p-3 text-sm font-medium focus:outline-none focus:border-blue-500 bg-white"
                 >
@@ -2313,7 +2342,7 @@ export default function App() {
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Status</label>
                 <select
-                  value={userForm.active}
+                  value={userForm.active ?? 1}
                   onChange={e => setUserForm({ ...userForm, active: Number(e.target.value) })}
                   className="w-full border border-slate-200 rounded-xl p-3 text-sm font-medium focus:outline-none focus:border-blue-500 bg-white"
                 >
@@ -2334,7 +2363,7 @@ export default function App() {
                   type="submit"
                   className="px-5 py-2.5 rounded-xl text-xs font-semibold bg-[#142D4E] hover:bg-[#142D4E]/90 text-white shadow"
                 >
-                  {userModalMode === 'add' ? 'Add User' : 'Save Changes'}
+                  {userModalMode === 'add' ? 'Create User' : 'Save Changes'}
                 </button>
               </div>
             </form>
@@ -2357,14 +2386,19 @@ export default function App() {
               </button>
               <button
                 onClick={async () => {
-                  const res = await fetch(`/api/users/${deletingUser.id}`, { method: 'DELETE' });
-                  if (res.ok) {
+                  try {
+                    await deleteDoc(doc(db, 'users', deletingUser.id));
+                    await addDoc(collection(db, 'audit_logs'), {
+                      entity_type: 'users',
+                      action: 'DELETE',
+                      new_values: `Deleted user ${deletingUser.name}`,
+                      created_at: new Date().toISOString()
+                    });
                     showNotification('success', 'User deleted successfully.');
                     setDeletingUser(null);
-                    const uRes = await fetch('/api/users');
-                    setUsers(await uRes.json());
-                  } else {
-                    showNotification('error', 'Failed to delete user.');
+                    fetchData();
+                  } catch (err: any) {
+                    showNotification('error', 'Failed to delete user: ' + err.message);
                   }
                 }}
                 className="px-4 py-2 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white"
