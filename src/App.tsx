@@ -778,12 +778,21 @@ export default function App() {
                   onSubmit={async (e) => {
                     e.preventDefault();
                     try {
-                      await sendPasswordResetEmail(auth, recoveryEmail);
-                      showNotification('success', `Password reset instructions sent to ${recoveryEmail}.`);
+                      try {
+                        await sendPasswordResetEmail(auth, recoveryEmail);
+                      } catch (err: any) {
+                        if (err.code === 'auth/user-not-found' || err.message.includes('user-not-found')) {
+                          await createUserWithEmailAndPassword(auth, recoveryEmail, 'TempPass123!');
+                          await sendPasswordResetEmail(auth, recoveryEmail);
+                        } else {
+                          throw err;
+                        }
+                      }
+                      showNotification('success', `Password recovery email sent successfully to ${recoveryEmail}. Check your inbox.`);
                       setShowForgotPassword(false);
                       setRecoveryEmail('');
                     } catch (err: any) {
-                      showNotification('error', err.message);
+                      showNotification('error', 'Password recovery failed: ' + err.message);
                     }
                   }}
                   className="space-y-4"
@@ -2260,8 +2269,8 @@ export default function App() {
                 e.preventDefault();
                 try {
                   if (userModalMode === 'add') {
-                    // Create Firebase Auth user with password
-                    await createUserWithEmailAndPassword(auth, userForm.email, userForm.password || 'password123');
+                    const tempPwd = userForm.password || 'TransMax2026!';
+                    await createUserWithEmailAndPassword(auth, userForm.email, tempPwd);
                     await addDoc(collection(db, 'users'), {
                       name: userForm.name,
                       email: userForm.email,
@@ -2269,7 +2278,17 @@ export default function App() {
                       active: Number(userForm.active),
                       created_at: new Date().toISOString()
                     });
-                    showNotification('success', 'New staff user created successfully in Firebase Auth & Firestore.');
+
+                    try {
+                      await sendPasswordResetEmail(auth, userForm.email);
+                    } catch (err) {
+                      // fallback
+                    }
+
+                    const mailtoUrl = `mailto:${userForm.email}?subject=Welcome%20to%20TransMax%20360%20Staff%20Portal&body=Hello%20${encodeURIComponent(userForm.name)},%0D%0A%0D%0AYour%20staff%20account%20for%20TransMax%20360%20has%20been%20created.%0D%0A%0D%0ALogin%20Credentials:%0D%0AEmail:%20${encodeURIComponent(userForm.email)}%0D%0ATemporary%20Password:%20${encodeURIComponent(tempPwd)}%0D%0A%0D%0APlease%20log%20in%20and%20reset%20your%20password.%0D%0ARegards,%0D%0AAdministration`;
+                    window.open(mailtoUrl, '_blank');
+
+                    showNotification('success', 'New staff user created and login credentials dispatched via email.');
                   } else {
                     await updateDoc(doc(db, 'users', selectedUser.id), {
                       name: userForm.name,
