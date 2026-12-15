@@ -176,6 +176,7 @@ export default function App() {
 
   // Seed default demo data in Firestore if empty
   const seedFirestoreIfNeeded = async () => {
+    if (localStorage.getItem('user_deleted_data') === 'true') return;
     try {
       const mSnap = await getDocs(collection(db, 'master_records'));
       if (mSnap.empty) {
@@ -451,53 +452,13 @@ export default function App() {
     return () => unsubscribe();
   }, [users]);
 
-  // Social Sign In (Google with popup fallback to redirect)
+  // Social Sign In (Google via redirect for reliable iframe preview support)
   const handleGoogleSignIn = async () => {
     try {
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: 'select_account' });
-      const result = await signInWithPopup(auth, provider);
-      const user = result.user;
-      const email = (user.email || '').toLowerCase();
-      const isOwner = email === 'dr.aamir01@gmail.com';
-      const existing = users.find(u => (u.email || '').toLowerCase() === email);
-      const name = isOwner ? 'Dr. Aamir' : (user.displayName || existing?.name || 'Staff User');
-      const role = isOwner ? 'Owner & Super Admin' : (existing?.role || 'Administrator');
-
-      setCurrentUser({
-        name,
-        email: user.email,
-        role,
-        photoURL: user.photoURL || null
-      });
-      setCurrentView('app');
-      setShowLoginModal(false);
-      showNotification('success', `Signed in with Google as ${name} (${role})`);
+      await signInWithRedirect(auth, provider);
     } catch (err: any) {
-      if (err?.code === 'auth/popup-closed-by-user' || err?.code === 'auth/cancelled-popup-request' || err?.code === 'auth/popup-blocked') {
-        try {
-          const provider = new GoogleAuthProvider();
-          provider.setCustomParameters({ prompt: 'select_account' });
-          await signInWithRedirect(auth, provider);
-          return;
-        } catch (redirectErr: any) {
-          console.warn('Redirect fallback notice:', redirectErr);
-        }
-        return;
-      }
-      if (err?.code === 'auth/unauthorized-domain') {
-        showNotification('error', 'Domain not authorized for OAuth. Please sign in with email/password.');
-        return;
-      }
-      // Fallback to redirect for any popup interruption in iframe
-      try {
-        const provider = new GoogleAuthProvider();
-        provider.setCustomParameters({ prompt: 'select_account' });
-        await signInWithRedirect(auth, provider);
-        return;
-      } catch (redirectErr: any) {
-        console.warn('Redirect fallback notice:', redirectErr);
-      }
       console.warn('Google sign-in notice:', err?.message || err);
       showNotification('error', `Sign-in notice: ${err?.message || 'Unable to sign in with Google'}`);
     }
@@ -878,7 +839,12 @@ export default function App() {
       aSnap.docs.forEach(d => batch.delete(d.ref));
       await batch.commit();
 
-      showNotification('success', 'All system data reset successfully.');
+      localStorage.setItem('user_deleted_data', 'true');
+      setTrips([]);
+      setMasterRecords([]);
+      setAuditLogs([]);
+
+      showNotification('success', 'All system data deleted successfully. Clean slate active.');
       setShowResetModal(false);
       fetchData();
     } catch (err: any) {
