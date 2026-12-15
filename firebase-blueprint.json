@@ -1,0 +1,88 @@
+{
+  "entities": {
+    "Trip": {
+      "properties": {
+        "id": { "type": "string" },
+        "trip_id": { "type": "string", "maxLength": 50 },
+        "master_record_id": { "type": "string" },
+        "description": { "type": "string", "maxLength": 200 },
+        "number_of_pipes_loaded": { "type": "number" },
+        "loading_site": { "type": "string", "maxLength": 100 },
+        "loading_date": { "type": "string", "maxLength": 20 },
+        "loading_time": { "type": "string", "maxLength": 20 },
+        "offloading_site": { "type": "string", "maxLength": 100 },
+        "unloading_date": { "type": "string", "maxLength": 20 },
+        "unloading_time": { "type": "string", "maxLength": 20 },
+        "rate": { "type": "number" },
+        "waiting_charges_applicable": { "type": "string", "maxLength": 30 },
+        "waiting_detention_charges": { "type": "number" },
+        "delivery_status": { "type": "string", "maxLength": 50 },
+        "delivery_completed_date": { "type": "string", "maxLength": 20 },
+        "remarks": { "type": "string", "maxLength": 500 },
+        "created_at": { "type": "string" }
+      }
+    },
+    "MasterRecord": {
+      "properties": {
+        "id": { "type": "string" },
+        "driver_name": { "type": "string", "maxLength": 100 },
+        "vehicle_number": { "type": "string", "maxLength": 50 },
+        "truck_type": { "type": "string", "maxLength": 50 },
+        "status": { "type": "string", "maxLength": 30 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "driver_contact_number": { "type": "string", "maxLength": 50 },
+        "contractor_company_name": { "type": "string", "maxLength": 100 },
+        "contractor_contact_number": { "type": "string", "maxLength": 50 },
+        "arranged_by": { "type": "string", "maxLength": 100 },
+        "commission_per_delivery": { "type": "number" },
+        "agreed_rate_per_delivery": { "type": "number" }
+      }
+    },
+    "User": {
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string", "maxLength": 100 },
+        "email": { "type": "string", "maxLength": 100 },
+        "role": { "type": "string", "maxLength": 50 },
+        "active": { "type": "number" }
+      }
+    },
+    "Setting": {
+      "properties": {
+        "key": { "type": "string", "maxLength": 50 },
+        "value": { "type": "string", "maxLength": 500 }
+      }
+    },
+    "AuditLog": {
+      "properties": {
+        "id": { "type": "string" },
+        "entity_type": { "type": "string", "maxLength": 50 },
+        "action": { "type": "string", "maxLength": 50 },
+        "new_values": { "type": "string", "maxLength": 1000 },
+        "created_at": { "type": "string" }
+      }
+    }
+  },
+  "firestore": {
+    "trips": {
+      "schema": "Trip",
+      "access": "auth"
+    },
+    "master_records": {
+      "schema": "MasterRecord",
+      "access": "auth"
+    },
+    "users": {
+      "schema": "User",
+      "access": "auth"
+    },
+    "settings": {
+      "schema": "Setting",
+      "access": "auth"
+    },
+    "audit_logs": {
+      "schema": "AuditLog",
+      "access": "auth"
+    }
+  }
+}
