@@ -1,0 +1,99 @@
+@import "tailwindcss";
+
+@media print {
+  body {
+    background: white !important;
+    color: #1D2939 !important;
+  }
+  aside, header, button, .no-print {
+    display: none !important;
+  }
+  main {
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+  table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    font-size: 10px !important;
+  }
+  th {
+    background-color: #142D4E !important;
+    color: white !important;
+    border: 1px solid #142D4E !important;
+    padding: 8px !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  td {
+    border: 1px solid #CBD5E1 !important;
+    padding: 6px !important;
+  }
+  tbody tr:nth-child(even) {
+    background-color: #F8FAFC !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  tr {
+    page-break-inside: avoid;
+  }
+  thead {
+    display: table-header-group;
+  }
+}
+
+#print-preview-content {
+  background-color: #ffffff !important;
+  color: #1D2939 !important;
+  font-family: Arial, Helvetica, sans-serif !important;
+  padding: 24px !important;
+}
+#print-preview-content table {
+  width: 100% !important;
+  border-collapse: collapse !important;
+  table-layout: auto !important;
+  margin-top: 12px;
+  margin-bottom: 12px;
+}
+#print-preview-content th {
+  background-color: #142D4E !important;
+  color: #ffffff !important;
+  border: 1px solid #142D4E !important;
+  padding: 10px 12px !important;
+  text-align: left !important;
+  font-size: 10px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.05em;
+  white-space: nowrap !important;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+#print-preview-content td {
+  border: 1px solid #CBD5E1 !important;
+  padding: 8px 12px !important;
+  font-size: 10px !important;
+  color: #334155 !important;
+  word-break: break-word !important;
+  vertical-align: middle !important;
+}
+#print-preview-content tr:nth-child(even) {
+  background-color: #F8FAFC !important;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: #F4F7FB;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: #CBD5E1;
+  border-radius: 3px;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #94A3B8;
+}
+
