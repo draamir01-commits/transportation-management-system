@@ -2208,7 +2208,7 @@ export default function App() {
                               <button
                                 onClick={() => {
                                   setSelectedUser(u);
-                                  setUserForm({ name: u.name, email: u.email, role: u.role, active: u.active });
+                                  setUserForm({ name: u?.name ?? '', email: u?.email ?? '', role: u?.role ?? 'Operations', active: u?.active ?? 1 });
                                   setUserModalMode('edit');
                                   setShowUserModal(true);
                                 }}
