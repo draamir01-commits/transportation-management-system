@@ -210,7 +210,7 @@ export default function App() {
         });
       }
     } catch (err) {
-      console.error('Seeding error:', err);
+      console.warn('Seeding notice:', err);
     }
   };
 
@@ -255,7 +255,7 @@ export default function App() {
           };
           uList.unshift(ownerFound);
         } catch (ownerErr) {
-          console.error('Owner seed error:', ownerErr);
+          console.warn('Owner seed notice:', ownerErr);
         }
       }
 
@@ -394,7 +394,7 @@ export default function App() {
       });
 
     } catch (err) {
-      console.error('Failed to fetch data from Firestore', err);
+      console.warn('Failed to fetch data from Firestore:', err);
     } finally {
       setLoading(false);
     }
@@ -445,8 +445,20 @@ export default function App() {
       setShowLoginModal(false);
       showNotification('success', `Signed in with Google as ${name} (${role})`);
     } catch (err: any) {
-      console.error('Google Sign-in error:', err);
-      showNotification('error', `Google sign-in error: ${err.message}`);
+      if (err?.code === 'auth/popup-closed-by-user' || err?.code === 'auth/cancelled-popup-request') {
+        // User closed or dismissed the Google account picker popup - handle gracefully
+        return;
+      }
+      if (err?.code === 'auth/popup-blocked') {
+        showNotification('error', 'Sign-in popup was blocked by your browser. Please allow popups or use email sign-in.');
+        return;
+      }
+      if (err?.code === 'auth/unauthorized-domain') {
+        showNotification('error', 'Domain not authorized for OAuth. Please sign in with email/password.');
+        return;
+      }
+      console.warn('Google sign-in notice:', err?.message || err);
+      showNotification('error', `Sign-in notice: ${err?.message || 'Unable to sign in with Google'}`);
     }
   };
 
@@ -552,7 +564,7 @@ export default function App() {
           last_reset_request: new Date().toISOString()
         });
       } catch (dbErr) {
-        console.error('Failed updating recovery code in Firestore', dbErr);
+        console.warn('Failed updating recovery code in Firestore:', dbErr);
       }
     }
 
